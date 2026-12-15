@@ -24,12 +24,40 @@ template<class Read> inline std::optional<Snapshot> snapshot(Read read, Word own
         (!read(p,40,s.entity.a) || !read(p,48,s.entity.b))))) return {};
     return s;
 }
+// Retain the first stable terminal result until the holder is released.
+// A changed terminal result is ambiguous even if both reads now agree.
+struct Terminal {
+    std::optional<Snapshot> first;
+    bool conflict=false, released=false;
+    template<class Read> Stage inspect(Read read, Word owner, std::uint32_t h, Ref& out) {
+        out={};
+        if (conflict || released) return Stage::Failed;
+        const auto a=snapshot(read,owner,h);
+        if (!a || a!=snapshot(read,owner,h)) return Stage::Pending;
+        if (first && *first!=*a) {
+            conflict=true;
+            return Stage::Failed;
+        }
+        first=a;
+        if (a->status!=5 || a->error || a->entity==Ref{}) return Stage::Failed;
+        out=a->entity;
+        return Stage::Completed;
+    }
+    template<class Read,class Release>
+    Cleanup finish(Read read,Word owner,std::uint32_t h,Ref& out,Release release) {
+        if (released) { out={}; return Cleanup::Complete; }
+        const auto stage=inspect(read,owner,h,out);
+        if (stage==Stage::Pending) return Cleanup::Pending;
+        if (conflict || !release()) {
+            conflict=true;
+            out={};
+            return Cleanup::Failed;
+        }
+        released=true;
+        return Cleanup::Complete;
+    }
+};
 template<class Read> inline Stage resolve(Read read, Word owner, std::uint32_t h, Ref& out) {
-    out={};
-    const auto a=snapshot(read,owner,h);
-    if (!a || a!=snapshot(read,owner,h)) return Stage::Pending;
-    if (a->status!=5 || a->error || a->entity==Ref{}) return Stage::Failed;
-    out=a->entity;
-    return Stage::Completed;
+    return Terminal{}.inspect(read,owner,h,out);
 }
 }

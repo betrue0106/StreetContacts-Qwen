@@ -96,6 +96,24 @@ int main(){
             return ok;
         };
         CHECK(resolve(moving,64,h,out)==Stage::Pending && out==Ref{});
+        Terminal stable,changed,reused,failed;
+        unsigned releases=0;
+        auto release=[&]{ ++releases; return true; };
+        for(auto* t : {&stable,&changed,&reused,&failed})
+            CHECK(t->inspect(read,64,h,out)==Stage::Completed && (out==Ref{22,44}));
+        put(1040,4u<<16);
+        CHECK(stable.finish(read,64,h,out,release)==Cleanup::Pending && releases==0);
+        put(1040,5u<<16);
+        CHECK(stable.finish(read,64,h,out,release)==Cleanup::Complete && releases==1);
+        CHECK(stable.finish(read,64,h,out,release)==Cleanup::Complete && releases==1 && out==Ref{});
+        CHECK(failed.finish(read,64,h,out,[]{return false;})==Cleanup::Failed);
+        CHECK(failed.finish(read,64,h,out,release)==Cleanup::Failed && releases==1);
+        put(1072,Word{55});
+        CHECK(changed.finish(read,64,h,out,release)==Cleanup::Failed && out==Ref{});
+        put(1072,Word{44});
+        CHECK(changed.finish(read,64,h,out,release)==Cleanup::Failed && releases==1);
+        put(520,Word{0x0200000000000400ULL});
+        CHECK(reused.finish(read,64,h,out,release)==Cleanup::Failed && releases==1);
         put(1056,1u);
         CHECK(resolve(read,64,h,out)==Stage::Failed && out==Ref{});
         put(520,Word{1024});
@@ -131,11 +149,40 @@ int main(){
     }
     Request req{77,b.at(0).id,44,*key};
     const Placement point{1,-2,3,90};
+    const SpawnContext context{{11,12},point};
+    CHECK(context.samePlayer({11,12}) && !context.samePlayer({11,13}));
+    CHECK(!context.samePlayer({}) && !SpawnContext{}.samePlayer({}));
+    CHECK(context.plausible(1,-2,3) && context.plausible(3,-2,4.5f));
+    CHECK(!context.plausible(3.1f,-2,3) && !context.plausible(1,-2,4.6f));
+    CHECK(!context.plausible(NAN,-2,3) && !context.plausible(1,-2,INFINITY));
     CHECK(!packet(req,point,0));
     CHECK(!packet(req,{1,NAN,3,90},55));
     const Packet expected{44,0xc00000003f800000ULL,0x40400000,0x42b40000,
         1,0,1,0,0x8877665504030201ULL,0xccbbaa09,1,0,0,55};
     CHECK(packet(req,point,55)==expected);
+    // A reply arriving after cancellation cannot attach to a later request,
+    // even if the backend recycles its task number for the same contact.
+    {
+        Fake recycled;
+        Service session(&recycled);
+        CHECK(session.begin(b.at(0),100));
+        const auto cancelled=recycled.reply;
+        recycled.cleanup=Cleanup::Pending;
+        session.close(b);
+        CHECK(session.tick(b,101,true)==Progress::Idle && recycled.polls==0);
+        CHECK(!session.begin(b.at(0),102));
+        recycled.cleanup=Cleanup::Complete;
+        session.drain(true);
+        CHECK(session.begin(b.at(0),103));
+        auto current=recycled.reply;
+        recycled.reply=cancelled;
+        CHECK(session.tick(b,104,true)==Progress::Pending && b.at(0).ref==Ref{});
+        current.created=current.inspected=Ref{92,93};
+        recycled.reply=current;
+        CHECK(session.tick(b,105,true)==Progress::Ready && b.at(0).ref==current.created);
+        session.close(b);
+        CHECK(recycled.closed==2 && store::toJson(toData(b))==json);
+    }
     Fake f;
     Service s(&f);
     CHECK(!s.begin(b.at(1),5));

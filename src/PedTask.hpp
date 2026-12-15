@@ -7,6 +7,7 @@ namespace sc::recreate {
 // ViceNET 06eac589 (LICENSE-ViceNET.txt). No hooks or image writes.
 class PedTask {
     outfit::Capture::Read read;
+    Terminal terminal;
     Word base{}, owner{}, thread{}, block{};
     alignas(8) std::array<std::uint32_t,8> holder{};
     static constexpr Word pin=0x381a110, unpin=0x205d410;
@@ -98,13 +99,19 @@ public:
     }
     Stage inspect(Ref& out) {
         if (!holder[0] || !context(slot,false)) return Stage::Pending;
-        return resolve(read,owner,holder[0],out);
+        return terminal.inspect(read,owner,holder[0],out);
     }
-    bool release() {
-        Ref ignore{};
-        if(inspect(ignore)==Stage::Pending || !call(unpin,0)) return false;
-        holder={};
-        return true;
+    Cleanup release(Ref& late) {
+        late={};
+        if(!holder[0] || !context(slot,false)) return Cleanup::Pending;
+        const auto state=terminal.finish(read,owner,holder[0],late,[this] {
+            return context(slot,false) && call(unpin,0);
+        });
+        if(state==Cleanup::Complete) {
+            holder={};
+            terminal={};
+        }
+        return state;
     }
 };
 }

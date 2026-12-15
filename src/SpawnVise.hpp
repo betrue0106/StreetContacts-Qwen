@@ -13,9 +13,9 @@ class SpawnVise final : public Provider {
     PedTask task_;
     Word active_{};
     Request req_{};
+    SpawnContext context_{};
     // Keep only session references. Never select, delete or move a bystander.
     std::unordered_map<std::string,Ref> previous_;
-    Ref confirmed_{};
     bool enabled_=false, dispatched_=false, uncertain_=false;
     std::optional<Placement> place() const {
         const auto player=me(inv_);
@@ -42,11 +42,10 @@ class SpawnVise final : public Provider {
         if(first) return Cleanup::Pending;
         if(dispatched_ && !uncertain_) {
             Ref late{};
-            const auto outcome=task_.inspect(late);
-            if(outcome==Stage::Pending) return Cleanup::Pending;
-            if(outcome==Stage::Completed) previous_[req_.id]=late;
-            const bool mismatch=confirmed_!=Ref{} && confirmed_!=late;
-            if(!task_.release() || mismatch) uncertain_=true;
+            const auto outcome=task_.release(late);
+            if(outcome==Cleanup::Pending) return Cleanup::Pending;
+            if(outcome==Cleanup::Failed) uncertain_=true;
+            else if(late!=Ref{}) previous_[req_.id]=late;
         }
         const bool ok=inv_.invoke_void(sn::STREAMING::SET_MODEL_AS_NO_LONGER_NEEDED,req_.model);
         active_=0;
@@ -69,7 +68,9 @@ public:
             if(askBool(inv_,nid::Exists,handleOf(old->second))!=0) return {};
             previous_.erase(old);
         }
-        confirmed_={};
+        const auto player=me(inv_);
+        if(!player.valid()) return {};
+        context_={{player.lo,player.hi},{}};
         req_=request;
         if(!inv_.invoke_void(sn::STREAMING::REQUEST_MODEL,request.model,false)) return {};
         active_=request.token;
@@ -78,6 +79,9 @@ public:
     Receipt poll(Word task) override {
         Receipt r{active_,task,Stage::Failed};
         if(!active_ || task!=active_ || uncertain_) return r;
+        const auto current=me(inv_);
+        if(!current.valid()) { r.stage=Stage::Pending; return r; }
+        if(!context_.samePlayer({current.lo,current.hi})) return r;
         if(!dispatched_) {
             r.stage=Stage::Pending;
             if(!inv_.try_call<bool>(sn::STREAMING::HAS_MODEL_LOADED,req_.model).value_or(false)) return r;
@@ -85,6 +89,7 @@ public:
             if(!point) return r;
             const auto cells=packet(req_,*point,task_.token());
             if(!cells) { r.stage=Stage::Failed; return r; }
+            context_.point=*point;
             dispatched_=true;
             const auto raw=std::apply([&](auto... args){
                 return inv_.try_call<Word>(sn::PED::_CREATE_PED_OUTFIT_VARIANT,args...);
@@ -94,10 +99,11 @@ public:
         }
         r.stage=task_.inspect(r.created);
         if (r.stage!=Stage::Completed || r.created==Ref{}) return r;
-        if(confirmed_!=Ref{} && confirmed_!=r.created) { r.stage=Stage::Failed; return r; }
-        confirmed_=r.created;
         Seen seen{};
-        if (!classify(inv_,r.created,seen) || !seen.female) { r.stage=Stage::Pending; return r; }
+        if (!classify(inv_,r.created,seen)) { r.stage=Stage::Pending; return r; }
+        if (!seen.female || seen.model!=req_.model) { r.stage=Stage::Failed; return r; }
+        const auto pos=inv_.try_call<vise::Vec3>(nid::Coords,handleOf(r.created),false);
+        if (!pos || !context_.plausible(pos->x,pos->y,pos->z)) { r.stage=Stage::Pending; return r; }
         Contact c{};
         c.ref=r.created;
         c.model=seen.model;
