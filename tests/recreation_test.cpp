@@ -183,6 +183,18 @@ int main(){
         session.close(b);
         CHECK(recycled.closed==2 && store::toJson(toData(b))==json);
     }
+    for(int delay : {0,60}) {
+        invite::Inviter home;
+        CHECK(home.invite("anna",100,true,false,false,delay,1410,true)==invite::Answer::Accepted);
+        home.tick(6100,{true,true},1410);
+        if(delay) {
+            CHECK(home.appointment("anna")==30 && home.takeIntents().empty());
+            home.tick(6200,{true,true},30);
+        }
+        const auto actionsHome=home.takeIntents();
+        CHECK(actionsHome.size()==1 && actionsHome[0].mode==cp::Mode::HomeMeet);
+        CHECK(home.atHome() && home.cancel("anna",6300)==invite::Answer::Accepted && !home.atHome());
+    }
     Fake f;
     Service s(&f);
     CHECK(!s.begin(b.at(1),5));

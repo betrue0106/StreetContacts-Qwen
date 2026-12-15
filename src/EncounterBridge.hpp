@@ -11,6 +11,7 @@ struct Binding {
     Ref ref;
     Word model;
     Appearance appearance{};
+    Mode mode=Mode::JoinMe;
 };
 
 // Port methods run synchronously on the script fiber. acquire must leave no ownership
@@ -39,7 +40,7 @@ class Bridge {
         if (bound_)
             why = Reason::Fault;
         else if (c && !c->persisted && c->model && (c->ref.a || c->ref.b)) {
-            const Binding candidate{cmd.encounter, c->ref, c->model, c->meet.appearance};
+            const Binding candidate{cmd.encounter, c->ref, c->model, c->meet.appearance,cmd.mode};
             why = port_.acquire(candidate);
             if (why == Reason::None) bound_ = candidate;
         }

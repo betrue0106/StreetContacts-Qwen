@@ -140,6 +140,10 @@ int main() {
         app.press(Key::Enter, 12);  // C011 : raccourci vers le fil, rien n'est lance ni envoye
         VERIFY(app.screen == Screen::Thread && !app.pending && !app.inviteAsk && !app.confirmDelete);
         invite::Inviter invites;
+        app.syncInvite(invites,true,15*60,true);
+        app.press(Key::Left,12);
+        VERIFY(snapshotOf(app,12).atHome && snapshotOf(app,12).atMinute==18*60);
+        app.press(Key::Right,12);
         app.syncInvite(invites, true, 15 * 60);
         VERIFY(app.threadAction() == App::ThreadAction::Invite && App::kWhen[app.when] == 0);
         VERIFY(glass::render(a, snapshotOf(app, 12), data));

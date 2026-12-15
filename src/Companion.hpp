@@ -33,7 +33,7 @@ enum class Phase : std::uint8_t {
     Wait,       // elle attend sur place (consigne prioritaire)
     Releasing,  // elle est rendue au jeu (demandee, puis emise, puis confirmee)
 };
-enum class Mode : std::uint8_t { JoinMe };                        // HomeMeet : lot domicile, si valide
+enum class Mode : std::uint8_t { JoinMe, HomeMeet };
 enum class Origin : std::uint8_t { Borrowed, Created };           // Borrowed : jamais supprimee, seulement relachee
 enum class ReleaseMode : std::uint8_t { Normal, ResourcesOnly };  // ResourcesOnly : ne pas toucher a ses taches
 
@@ -105,6 +105,7 @@ struct Command {
     std::uint32_t seq = 0;  // a renvoyer dans l'Ack (sauf Resolve et Forget)
     std::string contactId;
     Origin origin = Origin::Borrowed;
+    Mode mode = Mode::JoinMe;
     ReleaseMode releaseMode = ReleaseMode::Normal;
 };
 
@@ -154,6 +155,7 @@ public:
         if (in.kind == IntentKind::Start) {
             if (!enabled()) return Answer::Disabled;
             if (phase_ == Phase::Idle) {
+                mode_ = in.mode;
                 begin(in.contactId);
                 return Answer::Accepted;
             }
@@ -172,6 +174,7 @@ public:
             beginRelease(Reason::UserEnded, ReleaseMode::Normal);
             return Answer::Accepted;
         case IntentKind::Wait:
+            if (mode_==Mode::HomeMeet && phase_==Phase::Approach) return Answer::NotReady;
             if (phase_ == Phase::Resolving) return Answer::NotReady;
             if (phase_ == Phase::Releasing || phase_ == Phase::Wait) return Answer::NoOp;
             purgeMoves();
@@ -184,6 +187,7 @@ public:
         case IntentKind::Follow:
             if (phase_ == Phase::Resolving) return Answer::NotReady;
             if (phase_ != Phase::Wait) return Answer::NoOp;
+            mode_=Mode::JoinMe;
             purgeMoves();  // un Hold encore en file ou differe n'a plus lieu d'etre
             phase_ = Phase::Follow;
             near_ = hasObs_ && obs_.presence == Presence::Present && obs_.distance <= cfg_.stopAt && obs_.reachable;
@@ -350,7 +354,7 @@ public:
                 return;
             }
             if (d <= cfg_.stopAt && obs_.reachable) {
-                phase_ = Phase::Follow;
+                phase_ = mode_==Mode::HomeMeet ? Phase::Wait : Phase::Follow;
                 order_ = CommandKind::Follow;
                 near_ = true;
                 needRetry_ = false;
@@ -501,6 +505,7 @@ private:
         return k == CommandKind::GoToPlayer || k == CommandKind::Follow || k == CommandKind::Hold;
     }
 
+    Mode mode_ = Mode::JoinMe;
     void begin(const std::string& id) {
         encounter_ = ++counter_;
         contact_ = id;
@@ -523,6 +528,7 @@ private:
         c.seq = ++seq_;
         c.contactId = contact_;
         c.origin = origin_;
+        c.mode = mode_;
         c.releaseMode = releaseMode_;
         return c;
     }

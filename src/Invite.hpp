@@ -72,7 +72,7 @@ public:
     // busy : une rencontre tourne deja (celle d'une autre fiche ou une liberation non finie).
     // inMinutes > 0 : rendez-vous dans ce nombre de minutes DU JEU ; gameMinute : heure du jeu (minutes depuis minuit).
     Answer invite(const std::string& id, Ms now, bool enabled, bool readOnly, bool busy, int inMinutes = 0,
-                  std::optional<int> gameMinute = {}) {
+                  std::optional<int> gameMinute = {}, bool home = false) {
         if (!validId(id)) return Answer::InvalidId;
         if (!enabled) return Answer::Disabled;
         if (readOnly) return Answer::ReadOnly;
@@ -82,13 +82,14 @@ public:
         if (inMinutes > 0 && !validMinute(gameMinute)) return Answer::NoClock;
         remember();
         Entry e{id, Status::Sent, now};
+        e.home = home;
         e.wait = inMinutes;
         if (inMinutes > 0) {
             e.target = (*gameMinute + inMinutes) % kDayMinutes;
             e.lastMinute = *gameMinute;
         }
         cur_ = e;
-        lines_.push_back(inMinutes > 0 ? Line{id, true, "invite.me.at", e.target} : Line{id, true, "invite.me"});
+        lines_.push_back(inMinutes > 0 ? Line{id, true, home ? "home.ask.at" : "invite.me.at", e.target} : Line{id, true, home ? "home.ask" : "invite.me"});
         return Answer::Accepted;
     }
 
@@ -176,6 +177,9 @@ public:
             }
             break;
         case K::WithYou:
+            if (cur_->home && cur_->status==Status::Coming)
+                lines_.push_back({e.contactId,false,"home.arrived"});
+            [[fallthrough]];
         case K::Following:
         case K::Waiting:
             if (cur_->status == Status::Coming || cur_->status == Status::Together) cur_->status = Status::Together;
@@ -205,6 +209,7 @@ public:
     int appointment(const std::string& id) const {
         return cur_ && cur_->id == id && cur_->status == Status::Scheduled ? cur_->target : -1;
     }
+    bool atHome() const { return cur_ && active(cur_->status) && cur_->home; }
     std::string activeContact() const { return cur_ && active(cur_->status) ? cur_->id : std::string{}; }
     const Config& config() const { return cfg_; }
 
@@ -213,6 +218,7 @@ private:
         std::string id;
         Status status = Status::None;
         Ms since = 0;
+        bool home = false;
         int wait = 0, target = -1, lastMinute = 0, elapsed = 0;  // rendez-vous : minutes du jeu
     };
     Config cfg_;
@@ -222,7 +228,7 @@ private:
     std::vector<companion::Intent> intents_;
 
     void startNow(Ms now) {
-        intents_.push_back({companion::IntentKind::Start, cur_->id});
+        intents_.push_back({companion::IntentKind::Start, cur_->id, cur_->home ? companion::Mode::HomeMeet : companion::Mode::JoinMe});
         cur_->status = Status::Checking;
         cur_->since = now;
     }

@@ -1,5 +1,6 @@
 #pragma once
 #include "EncounterBridge.hpp"
+#include "Home.hpp"
 #include "PhotoVise.hpp"
 #include "AppearanceVise.hpp"
 #include <vise_natives.hpp>
@@ -26,6 +27,7 @@ inline bool supported(const vise::Host& host) {
 }
 class FootPort {
     const Inv& inv_;
+    bool approachingHome_ = false;
     vise::NativeHandle player_{};
     vise::Vec3 last_{}, target_{}, current_{};
     std::uint64_t id_ = 0;
@@ -45,7 +47,7 @@ class FootPort {
         const bool ok = kind == CommandKind::Hold
             ? inv_.invoke_void(vn::TASK::TASK_STAND_STILL, ped, duration)
             : inv_.invoke_void(vn::TASK::TASK_FOLLOW_TO_OFFSET_OF_ENTITY, ped, player_,
-                               vise::Vec3{0.f, -1.5f, 0.f}, 2.f, duration, 0.75f, true, false, false, false, false);
+                               vise::Vec3{0.f, approachingHome_ ? -0.5f : -1.5f, 0.f}, 2.f, duration, 0.75f, true, false, false, false, false);
         task_.reset();
         if (ok) { issued_ = now; target_ = current_; task_ = kind; }
         return ok;
@@ -53,6 +55,14 @@ class FootPort {
 public:
     explicit FootPort(const Inv& inv) : inv_(inv) {}
     Ms now = 0;
+    std::optional<home::Point> destination;
+    bool atHome() const {
+        if (!destination || !worldReady()) return false;
+        const auto p=me(inv_);
+        if (!p.valid() || !onFoot(p) || askBool(inv_,nid::IsDead,p)!=0) return false;
+        const auto v=inv_.try_call<vise::Vec3>(nid::Coords,p,false);
+        return v && finite3(*v) && destination->distance({v->x,v->y,v->z})<=1.5f;
+    }
     bool worldReady() const {
         return inv_.ready() && !inv_.try_call<bool>(vn::DLC::GET_IS_LOADING_SCREEN_ACTIVE).value_or(true) &&
             !inv_.try_call<bool>(vn::STREAMING::IS_PLAYER_SWITCH_IN_PROGRESS).value_or(true) &&
@@ -80,6 +90,13 @@ public:
         const auto q = inv_.try_call<vise::Vec3>(nid::Coords, p, false);
         if (!a || !q || !finite3(*a) || !finite3(*q)) { o.playerOk = false; return o; }
         o.distance = delta(*a, *q);
+        if (approachingHome_) {
+            if (!destination || destination->distance({q->x,q->y,q->z})>1.5f) {
+                o.playerOk=false;
+                return o;
+            }
+            o.distance=destination->distance({a->x,a->y,a->z});
+        }
         o.companionMoved = previous_ ? delta(*a, last_) : 0;
         o.playerMoved = task_ ? delta(*q, target_) : 0;
         o.reachable = std::abs(a->z - q->z) < 1.8f &&
@@ -93,6 +110,8 @@ public:
     }
     Reason acquire(const Binding& b) {
         reset();
+        approachingHome_=b.mode==Mode::HomeMeet;
+        if (approachingHome_ && !atHome()) return Reason::PlayerUnavailable;
         auto o = observe(b);
         if (o.presence == Presence::Protected) return Reason::Protected;
         if (!valid_ || !o.reachable || o.distance > 8.f) return Reason::IdentityUncertain;
@@ -103,12 +122,14 @@ public:
     }
     bool execute(const Binding& b, const Command& cmd) {
         if (cmd.kind == CommandKind::Release) { reset(); return true; }
-        return issue(b, cmd.kind);
+        const bool ok=issue(b, cmd.kind);
+        if (ok && cmd.kind==CommandKind::Hold) approachingHome_=false;
+        return ok;
     }
     bool renew(const Binding& b) {
         if (!valid_ || !task_ || now < issued_ || now - issued_ < 3600) return true;
         return issue(b, *task_);
     }
-    void reset() { id_ = 0; previous_ = valid_ = false; task_.reset(); }
+    void reset() { approachingHome_=false; id_ = 0; previous_ = valid_ = false; task_.reset(); }
 };
 }  // namespace sc::companion

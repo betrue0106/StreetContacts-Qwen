@@ -77,9 +77,12 @@ public:
     struct InviteAsk {
         bool cancel = false;
         std::string id;
+        bool home = false;
         int inMinutes = 0;  // 0 : maintenant ; sinon rendez-vous dans N minutes du jeu
     };
-    static constexpr int kWhen[] = {0, 60, 120, 180};  // maintenant, dans 1 h, 2 h, 3 h (heure du jeu)
+    bool hasHome = false;
+    static constexpr unsigned homeStart = 4;
+    static constexpr int kWhen[] = {0, 60, 120, 180, 0, 60, 120, 180};  // maintenant, dans 1 h, 2 h, 3 h (heure du jeu)
     std::optional<InviteAsk> inviteAsk;
     bool invitesOn = false;            // reglage rencontres actif et controleur disponible
     std::optional<int> gameMinute;     // heure du jeu (minutes depuis minuit), absente si illisible
@@ -87,7 +90,8 @@ public:
     enum class ThreadAction { None, Send, Invite, Cancel };
     invite::Status inviteStatus(unsigned i) const { return i < n_ ? status_[i] : invite::Status::None; }
     int appointment(unsigned i) const { return i < n_ ? appt_[i] : -1; }
-    void syncInvite(const invite::Inviter& inv, bool on, std::optional<int> minute) {
+    void syncInvite(const invite::Inviter& inv, bool on, std::optional<int> minute, bool homeSet = false) {
+        hasHome = homeSet;
         invitesOn = on;
         gameMinute = invite::validMinute(minute) ? minute : std::nullopt;
         for (unsigned i = 0; i < n_; ++i) {
@@ -99,7 +103,7 @@ public:
     // Delais proposes pour la fiche courante : "maintenant" seulement juste apres la rencontre (fenetre de
     // disponibilite), les rendez-vous seulement si l'heure du jeu est lisible.
     bool whenAllowed(unsigned w) const {
-        if (sel >= n_ || w >= std::size(kWhen)) return false;
+        if (sel >= n_ || w >= std::size(kWhen) || (w >= homeStart && !hasHome)) return false;
         return kWhen[w] == 0 ? (recentId == c_[sel].id || canRestore(c_[sel])) : gameMinute.has_value();
     }
     ThreadAction threadAction() const {
@@ -288,7 +292,7 @@ public:
                 return true;
             }
             if (k == Key::Enter && action == ThreadAction::Invite) {
-                inviteAsk = InviteAsk{false, c_[sel].id, kWhen[when]};
+                inviteAsk = InviteAsk{false, c_[sel].id, when >= homeStart, kWhen[when]};
                 if (!c_[sel].sent) {  // l'invitation tient lieu de premier message
                     c_[sel].sent = true;
                     c_[sel].sentAt = now;

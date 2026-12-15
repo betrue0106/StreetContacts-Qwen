@@ -7,6 +7,7 @@
 using namespace sc::companion;
 #define CHECK(x) do { if (!(x)) { std::fprintf(stderr, "failure line %d\n", __LINE__); std::exit(1); } } while(false)
 static bool loading, protectedPed;
+static float pedX=5.f;
 static int clockHour=23, clockMinute=59;
 static bool rollover;
 static unsigned follows, holds;
@@ -54,7 +55,7 @@ static vise_status_t VISE_CALL simulate(void*, uint64_t hash, vise_native_ctx_v1
         out[0]=changed ? 888 : 777; break;
     case vn::ENTITY::IS_ENTITY_A_MISSION_ENTITY: out[0] = protectedPed; break;
     case Coords:
-        out[0] = std::bit_cast<uint32_t>(args[0] == 7 ? 0.f : 5.f);
+        out[0] = std::bit_cast<uint32_t>(args[0] == 7 ? 0.f : pedX);
         out[1] = 0;
         ctx->return_count = 2;
         break;
@@ -131,6 +132,19 @@ int main() {
     protectedPed=true;
     bridge.step(app,port.now=8200);
     CHECK(bridge.state().phase()==Phase::Idle && holds==1 && follows==2);
-    CHECK(bridge.shutdown(8300));
+    protectedPed=false;
+    const Intent homeStart{IntentKind::Start,"anna",Mode::HomeMeet};
+    CHECK(bridge.request(homeStart,8300)==Answer::Accepted);
+    bridge.step(app,port.now=8300);
+    CHECK(bridge.state().phase()==Phase::Idle);
+    port.destination=sc::home::Point{1,0,0};
+    CHECK(bridge.request(homeStart,8400)==Answer::Accepted);
+    bridge.step(app,port.now=8400);
+    bridge.step(app,port.now=8650);
+    CHECK(bridge.state().phase()==Phase::Approach);
+    pedX=2.5f;
+    bridge.step(app,port.now=8900);
+    CHECK(bridge.state().phase()==Phase::Wait && holds==2);
+    CHECK(bridge.shutdown(9300));
     std::puts("FootPort OK");
 }

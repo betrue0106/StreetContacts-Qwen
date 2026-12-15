@@ -35,6 +35,7 @@ struct ViewState {
     App::Actions actions{};
     App::ThreadAction threadAction{};
     std::size_t rowsShown = App::kThreadRows;
+    bool atHome = false;
     int whenMinutes{}, atMinute = -1, appointment = -1;  // invitation : delai choisi, heure visee, rendez-vous pris
     invite::Status invite{};
     std::array<Entry, 12> rows;
@@ -65,6 +66,7 @@ inline ViewState snapshotOf(const App& a, AppMs t) {
             v.threadAction = a.threadAction();
             v.rowsShown = a.threadRows();
             if (v.threadAction == App::ThreadAction::Invite) {
+                v.atHome = a.when >= App::homeStart;
                 v.whenMinutes = App::kWhen[a.when];
                 if (v.whenMinutes && a.gameMinute) v.atMinute = (*a.gameMinute + v.whenMinutes) % invite::kDayMinutes;
             }
@@ -339,9 +341,9 @@ struct Painter {
                 const bool cancel = v.threadAction == TA::Cancel;
                 card(24, 576, 352, 57, 26, cancel ? danger : blue);
                 std::wstring label = wtr(v.threadAction == TA::Send ? "thread.send" : cancel ? "thread.cancel" :
-                                         "thread.invite");
+                                         v.atHome ? "home.now" : "thread.invite");
                 if (v.threadAction == TA::Invite && v.atMinute >= 0)
-                    label = utf16(trf("thread.invite.at", gameClock(v.atMinute).c_str()));
+                    label = utf16(trf(v.atHome ? "home.at" : "thread.invite.at", gameClock(v.atMinute).c_str()));
                 if (v.threadAction == TA::Invite) label = L"‹  " + label + L"  ›";
                 text(label, 24, 591, 352, 19, white, true, true);
             }

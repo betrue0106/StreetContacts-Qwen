@@ -393,6 +393,7 @@ void VISE_CALL fiber(void*) {
     namespace cp = sc::companion;
     const auto homePath = dataDir() + L"\\home.txt";
     cp::FootPort port(inv);
+    port.destination=sc::home::load(homePath);
     cp::Bridge meetings(port);
     sc::invite::Inviter invites;      // invitations par message (lot 3), session seulement
     std::optional<int> gameMinute;
@@ -673,7 +674,9 @@ void VISE_CALL fiber(void*) {
                         sc::askBool(inv,cp::vn::PED::IS_PED_ON_FOOT,player)!=1 ||
                         sc::askBool(inv,cp::vn::ENTITY::IS_ENTITY_IN_AIR,player)!=0)
                         return sc::tr("home.unavailable");
-                    return sc::tr(sc::home::save(homePath,here) ? "home.saved" : "home.failed");
+                    if (!sc::home::save(homePath,here)) return sc::tr("home.failed");
+                    port.destination=here;
+                    return sc::tr("home.saved");
                 };
                 ui.toast(homeAction().c_str());
             }
@@ -725,7 +728,7 @@ void VISE_CALL fiber(void*) {
                 using IA = sc::invite::Answer;
                 const IA a = ask.cancel ? invites.cancel(ask.id, now)
                                         : invites.invite(ask.id, now, meetings.state().enabled(), app.readOnly, busy,
-                                                         ask.inMinutes, gameMinute);
+                                                         ask.inMinutes, gameMinute, ask.home);
                 if (a == IA::Busy)
                     explain(cp::Answer::Busy);
                 else if (a == IA::Disabled)
@@ -753,6 +756,11 @@ void VISE_CALL fiber(void*) {
                         recreate.close(app);
                         continue;
                     }
+                    if (intent.kind==cp::IntentKind::Start && intent.mode==cp::Mode::HomeMeet && !port.atHome()) {
+                        invites.startAnswered(intent.contactId,cp::Answer::NotReady,now);
+                        ui.toast(sc::tr("home.required").c_str());
+                        continue;
+                    }
                     if (intent.kind == cp::IntentKind::Start && row >= 0 && app.at(unsigned(row)).persisted) {
                         if (!recreate.begin(app.at(unsigned(row)), now, port.worldReady()))
                             invites.startAnswered(intent.contactId, cp::Answer::NotReady, now);
@@ -769,9 +777,9 @@ void VISE_CALL fiber(void*) {
                     recreate.close(app);
                 } else if (now >= pollDue) {
                     pollDue = now + 250;
-                    const auto result = recreate.tick(app, now, port.worldReady());
+                    const auto result = recreate.tick(app, now, invites.atHome() ? port.atHome() : port.worldReady());
                     if (result == sc::recreate::Progress::Ready) {
-                        const auto reply = meetings.request({cp::IntentKind::Start, pendingId}, now);
+                        const auto reply = meetings.request({cp::IntentKind::Start, pendingId, invites.atHome() ? cp::Mode::HomeMeet : cp::Mode::JoinMe}, now);
                         invites.startAnswered(pendingId, reply, now);
                         if (reply != cp::Answer::Accepted) recreate.close(app);
                         input = true;
@@ -789,7 +797,7 @@ void VISE_CALL fiber(void*) {
                     const char* key = nullptr;
                     switch (event.kind) {
                     case Kind::OnTheWay: key = "meet.coming"; candidate.clear(); break;
-                    case Kind::WithYou: key = "meet.near"; break;
+                    case Kind::WithYou: key = invites.atHome() ? "home.here" : "meet.near"; break;
                     case Kind::Failed: key = "meet.failed"; break;
                     case Kind::Ended: key = "meet.ended"; break;
                     default: break;
@@ -814,7 +822,7 @@ void VISE_CALL fiber(void*) {
                 if (!line.mine) sound("reply");
             }
             app.syncMeeting(candidate, meetings.state(), recreate.available() && !recreate.busy());
-            app.syncInvite(invites, meetings.state().enabled(), gameMinute);
+            app.syncInvite(invites, meetings.state().enabled(), gameMinute, port.destination.has_value());
         }
         app.tick(now);
         publish(app, now, app.open);
