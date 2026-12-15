@@ -90,6 +90,10 @@ class FootPort {
     vise::NativeHandle player_{};
     vise::Vec3 last_{}, target_{}, current_{};
     std::uint64_t id_ = 0;
+    Ref boundRef_{};
+    bool owns(const Binding& b) const {
+        return id_ && id_==b.encounter && boundRef_==b.ref;
+    }
     Ms issued_ = 0;
     std::optional<CommandKind> task_;
     bool valid_ = false, previous_ = false;
@@ -100,7 +104,7 @@ class FootPort {
         return !inv_.try_call<bool>(vn::PED::IS_PED_IN_ANY_VEHICLE, p, false, false, false).value_or(true);
     }
     bool issue(const Binding& b, CommandKind kind) {
-        if (!valid_ || b.encounter != id_) return false;
+        if (!valid_ || !owns(b)) return false;
         constexpr int duration = 4500;
         const auto ped = handleOf(b.ref);
         fast_=!approachingHome_ && gap_>=12.f;
@@ -198,12 +202,15 @@ public:
         if (!b.appearance.empty() && !b.appearance.matches(readAppearance(inv_, b.ref, b.appearance)))
             return Reason::IdentityUncertain;
         id_ = b.encounter;
+        boundRef_=b.ref;
         return Reason::None;
     }
     bool execute(const Binding& b, const Command& cmd) {
+        // An old command must not move or release the next encounter.
+        if (!owns(b) || cmd.encounter!=id_) return false;
         if (cmd.kind == CommandKind::Release) {
             if (cmd.releaseMode==ReleaseMode::Normal && passenger_.boarding() &&
-                id_==b.encounter && cmd.encounter==id_ && worldReady()) {
+                worldReady()) {
                 Seen s{};
                 if (classify(inv_,b.ref,s) && s.female && s.model==b.model &&
                     askBool(inv_,vn::ENTITY::IS_ENTITY_A_MISSION_ENTITY,handleOf(b.ref))==0 &&
@@ -213,11 +220,14 @@ public:
             reset();
             return true;
         }
+        if (cmd.kind!=CommandKind::GoToPlayer && cmd.kind!=CommandKind::Follow && cmd.kind!=CommandKind::Hold)
+            return false;
         const bool ok=issue(b, cmd.kind);
         if (ok && cmd.kind==CommandKind::Hold) approachingHome_=false;
         return ok;
     }
     bool renew(const Binding& b) {
+        if (!owns(b)) return false;
         if (!valid_ || !task_ || now < issued_) { delay_.tracking=false; return true; }
         if (*task_==CommandKind::Hold || !catchUp || !b.created || b.mode!=Mode::JoinMe ||
             b.appearance.empty() || b.encounter!=id_) delay_.tracking=false;
@@ -228,6 +238,6 @@ public:
         return issue(b, *task_);
     }
     void pauseRecovery() { delay_.tracking=false; }
-    void reset() { passenger_={}; interrupted_=allowTravel_=false; delay_={}; fast_=false; approachingHome_=false; id_ = 0; previous_ = valid_ = false; task_.reset(); }
+    void reset() { passenger_={}; interrupted_=allowTravel_=false; delay_={}; fast_=false; approachingHome_=false; id_ = 0; boundRef_={}; previous_ = valid_ = false; task_.reset(); }
 };
 }  // namespace sc::companion

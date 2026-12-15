@@ -75,6 +75,20 @@ struct Plugin {
 
 int main() {
     {
+        sc::invite::Inviter home;
+        CHECK(home.invite("sc-a",0,true,false,false,0,{},true)==Answer::Accepted);
+        home.tick(6000,{true,true});
+        CHECK(home.takeIntents().size()==1);
+        home.takeLines();
+        using E=sc::companion::EventKind;
+        home.onEvent({E::OnTheWay,11,"sc-a"},6100);
+        home.takeLines();
+        home.onEvent({E::WithYou,11,"sc-a"},6200);
+        home.onEvent({E::WithYou,11,"sc-a"},6250);
+        const auto lines=home.takeLines();
+        CHECK(lines.size()==1 && !lines[0].mine && !std::strcmp(lines[0].key,"home.arrived"));
+    }
+    {
         sc::invite::Inviter i;
         CHECK(i.invite("sc-a",0,true,false,false)==Answer::Accepted);
         i.tick(6000,{true,true});

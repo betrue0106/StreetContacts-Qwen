@@ -211,6 +211,7 @@ int main() {
         occupied=scenario==2;
         navReady=scenario!=3;
         Command move{};
+        move.encounter=b.encounter;
         move.kind=scenario==4 ? CommandKind::Hold : CommandKind::Follow;
         port.now=10000;
         CHECK(port.execute(b,move));
@@ -336,5 +337,25 @@ int main() {
     resume.step(app,port.now=94000);
     CHECK(exits==2);
     CHECK(resume.shutdown(94250));
+    driving=switched=aboard=false;
+    const Binding oldBinding{201,{1,2},99,sample},newBinding{202,{1,2},99,sample};
+    const auto sent=follows;
+    CHECK(port.acquire(oldBinding)==Reason::None);
+    Command release{};
+    release.kind=CommandKind::Release;
+    release.encounter=201;
+    CHECK(port.execute(oldBinding,release));
+    Command follow{};
+    follow.kind=CommandKind::Follow;
+    follow.encounter=201;
+    CHECK(!port.execute(oldBinding,follow));
+    CHECK(port.acquire(newBinding)==Reason::None);
+    CHECK(!port.execute(newBinding,release) && !port.execute(oldBinding,release));
+    CHECK(!port.execute(newBinding,follow));
+    follow.encounter=202;
+    CHECK(!port.execute({202,{3,4},99,sample},follow));
+    CHECK(port.execute(newBinding,follow) && follows==sent+1);
+    release.encounter=202;
+    CHECK(port.execute(newBinding,release) && !port.execute(newBinding,follow));
     std::puts("FootPort OK");
 }
