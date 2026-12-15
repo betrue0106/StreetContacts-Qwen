@@ -1,0 +1,136 @@
+#include "../src/CompanionVise.hpp"
+#include "../src/GameClock.hpp"
+#include "../src/OutfitCapture.hpp"
+#include <bit>
+#include <cstdio>
+#include <cstdlib>
+using namespace sc::companion;
+#define CHECK(x) do { if (!(x)) { std::fprintf(stderr, "failure line %d\n", __LINE__); std::exit(1); } } while(false)
+static bool loading, protectedPed;
+static int clockHour=23, clockMinute=59;
+static bool rollover;
+static unsigned follows, holds;
+static bool changed, missing;
+static vise_status_t VISE_CALL image(void*, vise_target_image_info_v1* info) {
+    info->build = {"1.0.2.1",7};
+    return VISE_OK;
+}
+static vise_status_t VISE_CALL lookup(void*, vise_str_view_t name, uint64_t* hash) {
+    if (missing) return VISE_ERR_UNAVAILABLE;
+    const std::string_view n(name.data, name.len);
+    if (n=="PED::_GET_EQUIPPED_OUTFIT_FOR_PED") *hash=vn::PED::_GET_EQUIPPED_OUTFIT_FOR_PED;
+    else if (n=="ENTITY::_GET_ENTITY_APPEARANCE_HASH") *hash=vn::ENTITY::_GET_ENTITY_APPEARANCE_HASH;
+    else if (n=="CLOCK::GET_CLOCK_HOURS") *hash=vn::CLOCK::GET_CLOCK_HOURS;
+    else if (n=="CLOCK::GET_CLOCK_MINUTES") *hash=vn::CLOCK::GET_CLOCK_MINUTES;
+    else return VISE_ERR_UNAVAILABLE;
+    return VISE_OK;
+}
+static vise_status_t VISE_CALL capability(void*, vise_str_view_t, int32_t* yes) {
+    *yes = 1;
+    return VISE_OK;
+}
+static vise_status_t VISE_CALL simulate(void*, uint64_t hash, vise_native_ctx_v1* ctx) {
+    using namespace sc::nid;
+    auto& out = ctx->returns;
+    const auto& args = ctx->args;
+    ctx->return_count = 1;
+    switch (hash) {
+    case vn::CLOCK::GET_CLOCK_HOURS: out[0]=clockHour; break;
+    case vn::CLOCK::GET_CLOCK_MINUTES: out[0]=clockMinute; if (rollover) clockHour=0; break;
+    case vn::DLC::GET_IS_LOADING_SCREEN_ACTIVE: out[0] = loading; break;
+    case vn::STREAMING::IS_PLAYER_SWITCH_IN_PROGRESS:
+    case vn::ANIMSCENE::_IS_CUTSCENE_PLAYING:
+    case vn::PED::IS_PED_IN_ANY_VEHICLE:
+    case IsDead: case IsMale: case IsPlayer: out[0] = 0; break;
+    case PlayerPed: out[0] = 7; out[1] = 8; ctx->return_count = 2; break;
+    case Exists: case IsPed: case IsHuman:
+    case vn::ENTITY::HAS_ENTITY_CLEAR_LOS_TO_ENTITY: out[0] = 1; break;
+    case Model: out[0] = 99; break;
+    case vn::PED::_GET_EQUIPPED_OUTFIT_FOR_PED:
+        CHECK(!missing && ctx->arg_count == 2 && args[0]==1 && args[1]==2);
+        out[0]=0xf0000088u; break;
+    case vn::ENTITY::_GET_ENTITY_APPEARANCE_HASH:
+        CHECK(!missing && ctx->arg_count==2);
+        out[0]=changed ? 888 : 777; break;
+    case vn::ENTITY::IS_ENTITY_A_MISSION_ENTITY: out[0] = protectedPed; break;
+    case Coords:
+        out[0] = std::bit_cast<uint32_t>(args[0] == 7 ? 0.f : 5.f);
+        out[1] = 0;
+        ctx->return_count = 2;
+        break;
+    case vn::TASK::TASK_FOLLOW_TO_OFFSET_OF_ENTITY:
+        CHECK(!loading && !protectedPed && ctx->arg_count == 14);
+        CHECK(args[0]==1 && args[1]==2 && args[2]==7 && args[3]==8 && args[7]==4500);
+        ++follows;
+        break;
+    case vn::TASK::TASK_STAND_STILL:
+        CHECK(!loading && !protectedPed && ctx->arg_count==3 && args[2]==4500);
+        ++holds;
+        break;
+    default: CHECK(false);
+    }
+    return VISE_OK;
+}
+int main() {
+    vise_host_api_v1 api{};
+    api.size = sizeof(api);
+    api.abi_major = VISE_ABI_MAJOR;
+    api.abi_minor = VISE_ABI_MINOR;
+    api.query_capability = capability;
+    api.invoke_native = simulate;
+    api.target_image = image;
+    api.resolve_native_name = lookup;
+    const vise::Host host(&api);
+    CHECK(!supported(host));
+    sc::Inv inv(host);
+    CHECK(!sc::outfit::Capture{}.enable(host));
+    CHECK(sc::clockAvailable(host));
+    CHECK(sc::gameMinuteOfDay(inv)==1439);
+    rollover=true;
+    CHECK(!sc::gameMinuteOfDay(inv));
+    rollover=false;
+    clockMinute=60;
+    CHECK(!sc::gameMinuteOfDay(inv));
+    clockMinute=0;
+    CHECK(sc::gameMinuteOfDay(inv)==0);
+    missing=true;
+    CHECK(!sc::clockAvailable(host));
+    missing=false;
+    FootPort port(inv);
+    Bridge bridge(port);
+    sc::App app;
+    CHECK(app.add({1,2},99,"anna")==0);
+    missing=true;
+    CHECK(sc::captureAppearance(host,inv,app.at(0)).empty());
+    missing=false;
+    const auto sample=sc::captureAppearance(host,inv,app.at(0));
+    CHECK(sample.outfit==0xf0000088u && sample.visual==777);
+    app.edit(0).meet.appearance=sample;
+    auto restored=app.at(0);
+    restored.persisted=true;
+    CHECK(sc::captureAppearance(host,inv,restored).empty());
+    changed=true;
+    CHECK(port.acquire({91,{1,2},99,sample})==Reason::IdentityUncertain);
+    CHECK(!follows && !holds);
+    changed=false;
+    bridge.enable(true,0);
+    const Intent start{IntentKind::Start,"anna"};
+    loading=true;
+    CHECK(bridge.request(start,1)==Answer::Accepted);
+    bridge.step(app,1);
+    CHECK(bridge.state().phase()==Phase::Idle);
+    loading=false;
+    CHECK(bridge.request(start,2)==Answer::Accepted);
+    bridge.step(app,2);
+    CHECK(bridge.state().phase()==Phase::Approach);
+    for(unsigned t=250;t<=4000;t+=250) bridge.step(app,port.now=t);
+    CHECK(follows==2 && !holds);
+    CHECK(bridge.request({IntentKind::Wait,"anna"},4100)==Answer::Accepted);
+    bridge.step(app,port.now=4100);
+    CHECK(holds==1);
+    protectedPed=true;
+    bridge.step(app,port.now=8200);
+    CHECK(bridge.state().phase()==Phase::Idle && holds==1 && follows==2);
+    CHECK(bridge.shutdown(8300));
+    std::puts("FootPort OK");
+}

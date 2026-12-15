@@ -1,0 +1,17 @@
+# Style du depot : appliquer avec scripts\format.bat (clang-format >= 18)
+BasedOnStyle: LLVM
+IndentWidth: 4
+ColumnLimit: 120
+AccessModifierOffset: -4
+NamespaceIndentation: None
+AllowShortFunctionsOnASingleLine: All
+AllowShortIfStatementsOnASingleLine: WithoutElse
+AllowShortLoopsOnASingleLine: true
+AllowShortBlocksOnASingleLine: Empty
+AllowShortLambdasOnASingleLine: All
+AlwaysBreakTemplateDeclarations: Yes
+PointerAlignment: Left
+SpacesBeforeTrailingComments: 2
+# l'ordre des en-tetes Windows compte (windows.h avant objidl.h / gdiplus.h)
+SortIncludes: Never
+IncludeBlocks: Preserve
