@@ -90,6 +90,8 @@ struct Observation {
     float playerMoved = 0;     // deplacement du joueur depuis le dernier ordre de deplacement (m)
     float companionMoved = 0;  // deplacement de la passante depuis l'observation precedente (m)
     bool reachable = false;    // acces reel au joueur confirme (chemin, etage, pas de mur)
+    bool travelling = false;
+    bool passengerConfirmed = false;
 };
 struct Ack {
     std::uint64_t encounter = 0;
@@ -174,6 +176,7 @@ public:
             beginRelease(Reason::UserEnded, ReleaseMode::Normal);
             return Answer::Accepted;
         case IntentKind::Wait:
+            if (inVehicle_) return Answer::NotReady;
             if (mode_==Mode::HomeMeet && phase_==Phase::Approach) return Answer::NotReady;
             if (phase_ == Phase::Resolving) return Answer::NotReady;
             if (phase_ == Phase::Releasing || phase_ == Phase::Wait) return Answer::NoOp;
@@ -333,6 +336,27 @@ public:
             return;
         }
         suspendedMs_ = 0;
+        if (hasObs_ && obs_.travelling) {
+            purgeMoves();
+            inVehicle_=true;
+            if (phase_==Phase::Approach && obs_.passengerConfirmed) {
+                phase_=Phase::Follow;
+                order_=CommandKind::Follow;
+                event(EventKind::WithYou);
+            }
+            resetWindow();
+            return;
+        }
+        if (inVehicle_) {
+            inVehicle_=false;
+            retries_=failures_=0;
+            near_=needRetry_=retried_=false;
+            resetWindow();
+            if (obs_.distance>cfg_.stopAt || !obs_.reachable) {
+                queueMove(order_,now);
+                return;
+            }
+        }
         if (hasDeferred_) {  // ordre demande pendant la suspension : emis a la reprise
             hasDeferred_ = false;
             queueMove(deferred_, now);
@@ -505,8 +529,10 @@ private:
         return k == CommandKind::GoToPlayer || k == CommandKind::Follow || k == CommandKind::Hold;
     }
 
+    bool inVehicle_ = false;
     Mode mode_ = Mode::JoinMe;
     void begin(const std::string& id) {
+        inVehicle_=false;
         encounter_ = ++counter_;
         contact_ = id;
         seq_ = 0;

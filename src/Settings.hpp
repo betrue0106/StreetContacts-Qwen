@@ -15,6 +15,7 @@ struct Settings {
     bool outfitCapture = false;
     bool respawn = false;
     bool catchUp = false;
+    bool vehicles = false;
     bool operator==(const Settings&) const = default;
 };
 
@@ -33,7 +34,9 @@ inline constexpr const char* kSettingsTemplate =
     "; recreation experimentale 1.0.2.1, exige rencontres et capture_tenue\n"
     "recreation = 0\n"
     "; rattrapage hors champ des contacts recrees uniquement\n"
-    "rattrapage = 0\n";
+    "rattrapage = 0\n"
+    "; passager experimental en voiture, exige rencontres\n"
+    "vehicules = 0\n";
 
 inline std::string settingsTrim(const std::string& s) {
     const size_t a = s.find_first_not_of(" \t\r"), b = s.find_last_not_of(" \t\r");
@@ -52,6 +55,7 @@ inline Settings parseSettings(std::string text) {
         const size_t eq = line.find('=');
         if (eq == std::string::npos) continue;
         const std::string k = settingsTrim(line.substr(0, eq)), v = settingsTrim(line.substr(eq + 1));
+        if (k == "vehicules") s.vehicles = v == "1";
         if (k == "rattrapage") s.catchUp = v == "1";
         if (k == "recreation") s.respawn = v == "1";
         if (k == "capture_tenue") s.outfitCapture = v == "1";

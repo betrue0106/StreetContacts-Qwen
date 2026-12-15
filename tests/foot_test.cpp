@@ -7,6 +7,9 @@
 using namespace sc::companion;
 #define CHECK(x) do { if (!(x)) { std::fprintf(stderr, "failure line %d\n", __LINE__); std::exit(1); } } while(false)
 static bool loading, protectedPed;
+static bool driving, aboard, full, locked, race;
+static unsigned entries, exits, seatReads;
+static float speed;
 static float pedX=5.f;
 static bool visible,occupied,navReady;
 static unsigned relocations,fastOrders;
@@ -43,8 +46,30 @@ static vise_status_t VISE_CALL simulate(void*, uint64_t hash, vise_native_ctx_v1
     case vn::DLC::GET_IS_LOADING_SCREEN_ACTIVE: out[0] = loading; break;
     case vn::STREAMING::IS_PLAYER_SWITCH_IN_PROGRESS:
     case vn::ANIMSCENE::_IS_CUTSCENE_PLAYING:
-    case vn::PED::IS_PED_IN_ANY_VEHICLE:
     case IsDead: case IsMale: case IsPlayer: out[0] = 0; break;
+    case vn::PED::IS_PED_IN_ANY_VEHICLE: out[0]=args[0]==7 ? driving : aboard; break;
+    case vn::PED::GET_VEHICLE_PED_IS_USING: out[0]=30; out[1]=31; ctx->return_count=2; break;
+    case vn::PED::IS_PED_GETTING_INTO_A_VEHICLE: out[0]=0; break;
+    case vn::VEHICLE::GET_VEHICLE_CLASS: out[0]=1; break;
+    case vn::VEHICLE::GET_VEHICLE_DOOR_LOCK_STATUS: out[0]=locked?2:1; break;
+    case vn::VEHICLE::IS_VEHICLE_DRIVEABLE: out[0]=1; break;
+    case vn::VEHICLE::GET_VEHICLE_MAX_NUMBER_OF_PASSENGERS: out[0]=2; break;
+    case vn::VEHICLE::IS_VEHICLE_SEAT_FREE:
+        CHECK(args[2]<2);
+        out[0]=!full && args[2]==1 && (!race || ++seatReads==1);
+        break;
+    case vn::VEHICLE::GET_PED_IN_VEHICLE_SEAT:
+        CHECK(args[2]==1);
+        out[0]=aboard?1:0; out[1]=aboard?2:0; ctx->return_count=2; break;
+    case vn::ENTITY::GET_ENTITY_SPEED: out[0]=std::bit_cast<uint32_t>(speed); break;
+    case vn::TASK::TASK_ENTER_VEHICLE:
+        CHECK(!loading && driving && !aboard && !full && !locked && !race && speed==0);
+        CHECK(ctx->arg_count==8 && args[0]==1 && args[1]==2 && args[2]==30 && args[3]==31);
+        CHECK(uint32_t(args[4])==UINT32_MAX && args[5]==1 && args[7]==1);
+        ++entries; break;
+    case vn::TASK::TASK_LEAVE_ANY_VEHICLE:
+        CHECK(!driving && aboard && speed==0 && ctx->arg_count==4 && args[0]==1 && args[1]==2);
+        ++exits; break;
     case PlayerPed: out[0] = 7; out[1] = 8; ctx->return_count = 2; break;
     case Exists: case IsPed: case IsHuman:
     case vn::ENTITY::HAS_ENTITY_CLEAR_LOS_TO_ENTITY: out[0] = 1; break;
@@ -94,7 +119,7 @@ static vise_status_t VISE_CALL simulate(void*, uint64_t hash, vise_native_ctx_v1
         ++follows;
         break;
     case vn::TASK::TASK_STAND_STILL:
-        CHECK(!loading && !protectedPed && ctx->arg_count==3 && args[2]==4500);
+        CHECK(!loading && !protectedPed && ctx->arg_count==3 && (args[2]==4500 || args[2]==750));
         ++holds;
         break;
     default: CHECK(false);
@@ -220,5 +245,41 @@ int main() {
     for(unsigned t=0;t<=10000;t+=250) CHECK(!delay.due(t,40.f-float(t)/1000));
     CHECK(!delay.due(20000,30.f));
     CHECK(!delay.due(20100,17.f));
+    port.vehicles=true;
+    Bridge ride(port);
+    ride.enable(true,36000);
+    pedX=5.f;
+    CHECK(ride.request(start,36000)==Answer::Accepted);
+    auto stepRide=[&](unsigned t){ride.step(app,port.now=t);};
+    stepRide(36000);
+    stepRide(36250);
+    const auto onFootOrders=follows;
+    driving=true;
+    locked=true; stepRide(36500);
+    locked=false; speed=3.f; stepRide(36750);
+    speed=0; full=true; stepRide(37000);
+    full=false; race=true; stepRide(38000);
+    CHECK(!entries && seatReads==2);
+    race=false; stepRide(39000); stepRide(39500);
+    CHECK(entries==1 && follows==onFootOrders);
+    aboard=true;
+    speed=15.f;
+    for(unsigned t=40000;t<=65000;t+=250) stepRide(t);
+    CHECK(ride.state().phase()==Phase::Follow && entries==1 && !exits && follows==onFootOrders);
+    driving=false; stepRide(65250);
+    CHECK(!exits);
+    speed=0; stepRide(65500); stepRide(65750);
+    CHECK(exits==1 && follows==onFootOrders);
+    aboard=false; stepRide(66000);
+    CHECK(follows==onFootOrders+1 && exits==1 && entries==1);
+    CHECK(ride.shutdown(66250));
+    Passenger cancel;
+    driving=true;
+    const vise::NativeHandle driver{7,8},passenger{1,2};
+    CHECK(cancel.update(inv,driver,passenger,67000)==Passenger::Result::Travel);
+    CHECK(entries==2);
+    driving=false;
+    CHECK(cancel.update(inv,driver,passenger,67250)==Passenger::Result::Walk);
+    CHECK(exits==1 && !cancel.riding());
     std::puts("FootPort OK");
 }

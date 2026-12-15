@@ -407,6 +407,8 @@ void VISE_CALL fiber(void*) {
     const bool useClock = experimental && sc::clockAvailable(g_host);
     const bool captureEnabled = experimental && g_settings.outfitCapture && capture.enable(g_host);
     const bool spawnEnabled = captureEnabled && g_settings.respawn && spawn.enable(g_host);
+    port.vehicles=experimental && g_settings.vehicles && cp::vehicleSupported(g_host);
+    if (g_settings.vehicles) logf(VISE_LOG_INFO,"[Suivi] vehicules=%d",int(port.vehicles));
     port.catchUp=spawnEnabled && g_settings.catchUp && cp::catchUpSupported(g_host);
     if (g_settings.catchUp) logf(VISE_LOG_INFO,"[Suivi] rattrapage=%d",int(port.catchUp));
     sc::recreate::Service recreate(spawnEnabled ? &spawn : nullptr);

@@ -64,6 +64,10 @@ public:
         bool ready = true, player = true;
         Presence presence = Presence::Present;
         if (bound_ && control_.encounter() == bound_->encounter) {
+            if constexpr (requires(Port& p) { p.setTravelAllowed(false); }) {
+                const auto phase=control_.phase();
+                port_.setTravelAllowed(phase==Phase::Follow || phase==Phase::Approach);
+            }
             auto o = port_.observe(*bound_);
             if (o.encounter != bound_->encounter || !o.worldReady) {
                 o = Observation{bound_->encounter, false, false};
@@ -76,7 +80,7 @@ public:
             }
             presence = o.presence;
             ready = o.worldReady;
-            player = o.playerOk;
+            player = o.playerOk && !o.travelling;
             control_.observe(o, now);
         }
         control_.tick(now);

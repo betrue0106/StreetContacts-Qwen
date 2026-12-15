@@ -80,6 +80,7 @@ int main() {
             for (const auto& e : loc::kFrench) CHECK(l.tr(e.key) == e.text);
     }
     CHECK(parseSettings("rencontres = 1").encounters);
+    CHECK(!parseSettings("").vehicles && parseSettings("vehicules = 1").vehicles);
     CHECK(!parseSettings("").catchUp && parseSettings("rattrapage = 1").catchUp);
     CHECK(!parseSettings("rencontres = invalid").encounters);
     CHECK(files >= 3);  // fr, en, es

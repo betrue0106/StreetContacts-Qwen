@@ -2,6 +2,7 @@
 #include "EncounterBridge.hpp"
 #include "Home.hpp"
 #include "SafePoint.hpp"
+#include "Passenger.hpp"
 #include "PhotoVise.hpp"
 #include "AppearanceVise.hpp"
 #include <vise_natives.hpp>
@@ -60,6 +61,8 @@ class FootPort {
     const Inv& inv_;
     bool approachingHome_ = false;
     Delay delay_;
+    Passenger passenger_;
+    bool allowTravel_=false;
     float gap_=0;
     bool fast_=false;
     bool grounded(vise::NativeHandle h) const {
@@ -111,6 +114,8 @@ class FootPort {
     }
 public:
     explicit FootPort(const Inv& inv) : inv_(inv) {}
+    bool vehicles=false;
+    void setTravelAllowed(bool allow) { allowTravel_=allow; }
     bool catchUp=false;
     Ms now = 0;
     std::optional<home::Point> destination;
@@ -132,7 +137,8 @@ public:
         if (!worldReady()) return o;
         o.worldReady = true;
         const auto p = me(inv_), e = handleOf(b.ref);
-        if (!p.valid() || askBool(inv_, nid::IsDead, p) != 0 || !onFoot(p)) return o;
+        const bool travel=vehicles && allowTravel_ && id_==b.encounter && id_ && !approachingHome_;
+        if (!p.valid() || askBool(inv_, nid::IsDead, p) != 0 || (!travel && !onFoot(p))) return o;
         if (previous_ && (player_.lo != p.lo || player_.hi != p.hi)) { o.presence = Presence::Lost; return o; }
         o.playerOk = true;
         Seen s{};
@@ -140,9 +146,21 @@ public:
             o.presence = Presence::Lost;
             return o;
         }
-        if (askBool(inv_, vn::ENTITY::IS_ENTITY_A_MISSION_ENTITY, e) != 0 || !onFoot(e)) {
+        if (askBool(inv_, vn::ENTITY::IS_ENTITY_A_MISSION_ENTITY, e) != 0 || (!travel && !onFoot(e))) {
             o.presence = Presence::Protected;
             return o;
+        }
+        if (travel) {
+            const auto outcome=passenger_.update(inv_,p,e,now);
+            if (outcome!=Passenger::Result::Walk) {
+                task_.reset();
+                delay_.tracking=false;
+                o.travelling=outcome==Passenger::Result::Travel;
+                o.playerOk=o.travelling;
+                o.passengerConfirmed=o.travelling && passenger_.riding();
+                if(outcome==Passenger::Result::Stop) o.presence=Presence::Protected;
+                return o;
+            }
         }
         const auto a = inv_.try_call<vise::Vec3>(nid::Coords, e, false);
         const auto q = inv_.try_call<vise::Vec3>(nid::Coords, p, false);
@@ -196,6 +214,6 @@ public:
         return issue(b, *task_);
     }
     void pauseRecovery() { delay_.tracking=false; }
-    void reset() { delay_={}; fast_=false; approachingHome_=false; id_ = 0; previous_ = valid_ = false; task_.reset(); }
+    void reset() { passenger_={}; allowTravel_=false; delay_={}; fast_=false; approachingHome_=false; id_ = 0; previous_ = valid_ = false; task_.reset(); }
 };
 }  // namespace sc::companion
