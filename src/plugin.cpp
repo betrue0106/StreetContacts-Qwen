@@ -17,6 +17,7 @@
 #include "AppearanceVise.hpp"
 #include "OutfitCapture.hpp"
 #include "SpawnVise.hpp"
+#include "Home.hpp"
 #include "GameClock.hpp"
 #include "Reconnect.hpp"
 #include "probe/CompanionProbe.hpp"
@@ -107,12 +108,17 @@ Fn coreFn(const char* name) {
     ((table).size >= offsetof(std::remove_reference_t<decltype(table)>, field) + sizeof((table).field) && (table).field)
 
 // ---------------- clavier (thread fenetre : aucune native ici) ----------------
-enum : unsigned { kF2 = 1, kUp = 2, kDown = 4, kEnter = 8, kBack = 16, kLeft = 32, kRight = 64, kReconnect = 128 };
+enum : unsigned { kF2 = 1, kUp = 2, kDown = 4, kEnter = 8, kBack = 16, kLeft = 32, kRight = 64, kReconnect = 128, kSetHome = 256, kCheckHome = 512 };
 std::atomic<unsigned> g_keys{0};
 void VISE_CALL onKey(void*, uint32_t vk, int32_t down, uint32_t mods) {
     if (!down || (mods & (VISE_KEY_MOD_REPEAT | VISE_KEY_MOD_ALT | VISE_KEY_MOD_CTRL))) return;
     unsigned bit = 0;
     switch (vk) {
+    case VK_F3:
+    case VK_F4:
+        if (!(mods & VISE_KEY_MOD_SHIFT)) return;
+        bit = vk == VK_F3 ? kSetHome : kCheckHome;
+        break;
     case VK_F2:
         bit = (mods & VISE_KEY_MOD_SHIFT) ? kReconnect : kF2;
         break;
@@ -385,6 +391,7 @@ void VISE_CALL fiber(void*) {
          as == VISE_OK ? "posee" : "en attente de l'ouverture du telephone");
 
     namespace cp = sc::companion;
+    const auto homePath = dataDir() + L"\\home.txt";
     cp::FootPort port(inv);
     cp::Bridge meetings(port);
     sc::invite::Inviter invites;      // invitations par message (lot 3), session seulement
@@ -648,6 +655,28 @@ void VISE_CALL fiber(void*) {
         }
 
         if (experimental) {
+            if (keys & (kSetHome | kCheckHome)) {
+                auto homeAction = [&]() -> std::string {
+                    if (!port.worldReady()) return sc::tr("home.unavailable");
+                    const auto player = sc::me(inv);
+                    if (!player.valid() || sc::askBool(inv,sc::nid::IsDead,player)!=0)
+                        return sc::tr("home.unavailable");
+                    const auto v = inv.try_call<vise::Vec3>(sc::nid::Coords,player,false);
+                    if (!v || !sc::home::Point{v->x,v->y,v->z}.valid()) return sc::tr("home.unavailable");
+                    const sc::home::Point here{v->x,v->y,v->z};
+                    if (keys & kCheckHome) {
+                        auto home = sc::home::load(homePath);
+                        return home ? sc::trf("home.distance",double(home->distance(here))) : sc::tr("home.missing");
+                    }
+                    if (app.readOnly || recreate.busy() || recreate.draining() || !invites.activeContact().empty() ||
+                        meetings.state().phase()!=cp::Phase::Idle ||
+                        sc::askBool(inv,cp::vn::PED::IS_PED_ON_FOOT,player)!=1 ||
+                        sc::askBool(inv,cp::vn::ENTITY::IS_ENTITY_IN_AIR,player)!=0)
+                        return sc::tr("home.unavailable");
+                    return sc::tr(sc::home::save(homePath,here) ? "home.saved" : "home.failed");
+                };
+                ui.toast(homeAction().c_str());
+            }
             if (now >= expires) candidate.clear();
             if (recreate.draining() && now >= pollDue) {
                 pollDue = now + 250;

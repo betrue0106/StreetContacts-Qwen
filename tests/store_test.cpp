@@ -1,5 +1,6 @@
 // Tests hors jeu de la sauvegarde 4.1 (les 8 cas demandes par Astra + controles du format).
 #include "../src/Persist.hpp"
+#include "../src/Home.hpp"
 #include "../src/Reconnect.hpp"
 #include <iostream>
 #define CHECK(x)                                                                                                       \
@@ -41,6 +42,16 @@ int main() {
             std::to_wstring(std::chrono::steady_clock::now().time_since_epoch().count());
     CreateDirectoryW(g_dir.c_str(), nullptr);
 
+    {
+        const auto path=g_dir+L"\\home.txt";
+        const home::Point first{1.2345678f,-123.456f,44},second{3,4,0};
+        CHECK(!home::load(path) && home::save(path,first) && home::load(path)==first);
+        CHECK(!home::save(path,{NAN,0,1}) && !home::save(path,{0,0,0}) && home::load(path)==first);
+        CHECK(home::save(path,second) && home::load(path)==second && second.distance({0,0,0})==5);
+        for(auto text:{"SC_HOME_1 1 2 3","SC_HOME_2 1 2 3\n","SC_HOME_1 1 2 3 x\n","SC_HOME_1 1 2 20000\n"})
+            CHECK(writeRaw(path,text) && !home::load(path));
+        DeleteFileW(path.c_str());
+    }
     // Reload two contacts sharing a model. Only immutable hints survive.
     {
         const auto p = fresh(L"appearance");
