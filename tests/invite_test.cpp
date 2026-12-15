@@ -74,6 +74,14 @@ struct Plugin {
 };
 
 int main() {
+    {
+        sc::invite::Inviter i;
+        CHECK(i.invite("sc-a",0,true,false,false)==Answer::Accepted);
+        i.tick(6000,{true,true});
+        CHECK(i.status("sc-a")==Status::Checking);
+        CHECK(i.cancel("sc-a",6001)==Answer::Accepted);
+        CHECK(i.takeIntents().empty() && i.status("sc-a")==Status::Cancelled);
+    }
     // --- parcours complet : invitation, oui sous reserve, confirmation, arrivee, fin ---
     {
         Plugin p;

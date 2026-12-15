@@ -40,6 +40,14 @@ class Passenger {
     }
 public:
     enum class Result { Walk, Pause, Travel, Stop };
+    bool boarding() const { return state==State::Boarding; }
+    bool stopApproach(const Inv& inv,H ped) const {
+        // Never interrupt a door animation or order someone out of a moving car.
+        if(!boarding() || inv.try_call<bool>(car::PED::IS_PED_IN_ANY_VEHICLE,ped,false,false,false).value_or(true) ||
+           askBool(inv,car::PED::IS_PED_ON_FOOT,ped)!=1 ||
+           askBool(inv,car::PED::IS_PED_GETTING_INTO_A_VEHICLE,ped)!=0) return false;
+        return inv.invoke_void(car::TASK::TASK_STAND_STILL,ped,750);
+    }
     bool riding() const { return state==State::Riding; }
     Result update(const Inv& inv,H player,H ped,Word now) {
         const auto inside=[&](H h){return inv.try_call<bool>(car::PED::IS_PED_IN_ANY_VEHICLE,h,false,false,false);};
@@ -49,15 +57,19 @@ public:
         const H current=*a ? usingCar(player) : H{};
         if(*a && !current.valid()) return Result::Pause;
         if(*b) {
-            if(state==State::Foot || !same(usingCar(ped),vehicle)) return Result::Stop;
+            if(state==State::Foot) return Result::Stop;
+            const auto actual=usingCar(ped);
+            if(!actual.valid() || askBool(inv,nid::Exists,actual)!=1) return Result::Pause;
+            if(!same(actual,vehicle)) return Result::Stop;
+            if(state==State::Exiting) return now>=since && now-since<10000 ? Result::Travel : Result::Stop;
             const auto occupied=inv.try_call<H>(car::VEHICLE::GET_PED_IN_VEHICLE_SEAT,vehicle,seat);
             if(!occupied || !same(*occupied,ped)) return Result::Pause;
-            if(state==State::Exiting) return now>=since && now-since<10000 ? Result::Travel : Result::Stop;
             state=State::Riding;
             attempts=0;
             if(same(current,vehicle)) return Result::Travel;
             if(!*a && askBool(inv,car::PED::IS_PED_ON_FOOT,player)!=1) return Result::Pause;
             if(!stopped(inv,vehicle)) return Result::Pause;
+            if(!same(usingCar(ped),vehicle) || !stopped(inv,vehicle)) return Result::Pause;
             if(!inv.invoke_void(car::TASK::TASK_LEAVE_ANY_VEHICLE,ped,0,0)) return Result::Stop;
             state=State::Exiting;
             since=now;
@@ -83,7 +95,7 @@ public:
             state=State::Foot;
             retry=now+1000;
         }
-        if(!*a) { attempts=0; return Result::Walk; }
+        if(!*a) { attempts=0; retry=0; return Result::Walk; }
         if(attempts>=2 && same(current,vehicle)) return Result::Pause;
         if(now<retry || askBool(inv,nid::Exists,current)!=1 || !stopped(inv,current) ||
            askBool(inv,car::PED::IS_PED_GETTING_INTO_A_VEHICLE,ped)!=0 ||

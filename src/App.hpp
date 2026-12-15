@@ -84,6 +84,14 @@ public:
     static constexpr unsigned homeStart = 4;
     static constexpr int kWhen[] = {0, 60, 120, 180, 0, 60, 120, 180};  // maintenant, dans 1 h, 2 h, 3 h (heure du jeu)
     std::optional<InviteAsk> inviteAsk;
+    void invitationAccepted(const std::string& id, AppMs now) {
+        for (unsigned i=0;i<n_;++i) if(c_[i].id==id && !c_[i].sent) {
+            c_[i].sent=true;
+            c_[i].sentAt=now;
+            ++rev_;
+            return;
+        }
+    }
     bool invitesOn = false;            // reglage rencontres actif et controleur disponible
     std::optional<int> gameMinute;     // heure du jeu (minutes depuis minuit), absente si illisible
     unsigned when = 0;                 // choix courant dans kWhen
@@ -293,11 +301,6 @@ public:
             }
             if (k == Key::Enter && action == ThreadAction::Invite) {
                 inviteAsk = InviteAsk{false, c_[sel].id, when >= homeStart, kWhen[when]};
-                if (!c_[sel].sent) {  // l'invitation tient lieu de premier message
-                    c_[sel].sent = true;
-                    c_[sel].sentAt = now;
-                    ++rev_;
-                }
                 threadOffset = 0;
                 return true;
             }

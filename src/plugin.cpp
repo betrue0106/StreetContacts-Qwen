@@ -731,8 +731,10 @@ void VISE_CALL fiber(void*) {
                 app.inviteAsk.reset();
                 using IA = sc::invite::Answer;
                 const IA a = ask.cancel ? invites.cancel(ask.id, now)
-                                        : invites.invite(ask.id, now, meetings.state().enabled(), app.readOnly, busy,
+                                        : invites.invite(ask.id, now, meetings.state().enabled(), app.readOnly,
+                                                         meetings.state().phase()!=cp::Phase::Idle || recreate.busy(),
                                                          ask.inMinutes, gameMinute, ask.home);
+                if (a==IA::Accepted && !ask.cancel) app.invitationAccepted(ask.id,now);
                 if (a == IA::Busy)
                     explain(cp::Answer::Busy);
                 else if (a == IA::Disabled)

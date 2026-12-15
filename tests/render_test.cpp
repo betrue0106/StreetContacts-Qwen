@@ -155,6 +155,8 @@ int main() {
         app.press(Key::Left, 12);
         app.press(Key::Enter, 12);
         VERIFY(app.inviteAsk && app.inviteAsk->id == "maria" && !app.inviteAsk->cancel && !app.inviteAsk->inMinutes);
+        VERIFY(!app.at(0).sent);
+        app.invitationAccepted("maria",12);
         VERIFY(app.at(0).sent);  // l'invitation tient lieu de premier message
         app.press(Key::Back, 12);
         VERIFY(app.screen == Screen::Detail);

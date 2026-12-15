@@ -62,7 +62,7 @@ class FootPort {
     bool approachingHome_ = false;
     Delay delay_;
     Passenger passenger_;
-    bool allowTravel_=false;
+    bool allowTravel_=false, interrupted_=false;
     float gap_=0;
     bool fast_=false;
     bool grounded(vise::NativeHandle h) const {
@@ -153,6 +153,7 @@ public:
         if (travel) {
             const auto outcome=passenger_.update(inv_,p,e,now);
             if (outcome!=Passenger::Result::Walk) {
+                interrupted_=true;
                 task_.reset();
                 delay_.tracking=false;
                 o.travelling=outcome==Passenger::Result::Travel;
@@ -181,6 +182,8 @@ public:
         player_ = p;
         current_ = *q;
         last_ = *a;
+        o.resumeFoot=interrupted_;
+        interrupted_=false;
         gap_=o.distance;
         valid_ = std::isfinite(o.distance) && o.distance <= (catchUp && b.created ? 75.f : 45.f);
         return o;
@@ -198,7 +201,18 @@ public:
         return Reason::None;
     }
     bool execute(const Binding& b, const Command& cmd) {
-        if (cmd.kind == CommandKind::Release) { reset(); return true; }
+        if (cmd.kind == CommandKind::Release) {
+            if (cmd.releaseMode==ReleaseMode::Normal && passenger_.boarding() &&
+                id_==b.encounter && cmd.encounter==id_ && worldReady()) {
+                Seen s{};
+                if (classify(inv_,b.ref,s) && s.female && s.model==b.model &&
+                    askBool(inv_,vn::ENTITY::IS_ENTITY_A_MISSION_ENTITY,handleOf(b.ref))==0 &&
+                    (b.appearance.empty() || b.appearance.matches(readAppearance(inv_,b.ref,b.appearance))))
+                    passenger_.stopApproach(inv_,handleOf(b.ref));
+            }
+            reset();
+            return true;
+        }
         const bool ok=issue(b, cmd.kind);
         if (ok && cmd.kind==CommandKind::Hold) approachingHome_=false;
         return ok;
@@ -214,6 +228,6 @@ public:
         return issue(b, *task_);
     }
     void pauseRecovery() { delay_.tracking=false; }
-    void reset() { passenger_={}; allowTravel_=false; delay_={}; fast_=false; approachingHome_=false; id_ = 0; previous_ = valid_ = false; task_.reset(); }
+    void reset() { passenger_={}; interrupted_=allowTravel_=false; delay_={}; fast_=false; approachingHome_=false; id_ = 0; previous_ = valid_ = false; task_.reset(); }
 };
 }  // namespace sc::companion

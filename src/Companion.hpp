@@ -92,6 +92,7 @@ struct Observation {
     bool reachable = false;    // acces reel au joueur confirme (chemin, etage, pas de mur)
     bool travelling = false;
     bool passengerConfirmed = false;
+    bool resumeFoot = false;
 };
 struct Ack {
     std::uint64_t encounter = 0;
@@ -347,7 +348,8 @@ public:
             resetWindow();
             return;
         }
-        if (inVehicle_) {
+        if (inVehicle_ || (hasObs_ && obs_.resumeFoot && phase_!=Phase::Wait)) {
+            purgeMoves();
             inVehicle_=false;
             retries_=failures_=0;
             near_=needRetry_=retried_=false;

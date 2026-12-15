@@ -178,8 +178,10 @@ int main() {
         ia.syncInvite(inv, true, 600);
         CHECK(App::kWhen[ia.when] == 60);
         ia.press(Key::Enter, 5);
-        CHECK(ia.inviteAsk && ia.inviteAsk->inMinutes == 60 && !ia.inviteAsk->cancel && ia.at(0).sent);
+        CHECK(ia.inviteAsk && ia.inviteAsk->inMinutes == 60 && !ia.inviteAsk->cancel && !ia.at(0).sent);
         CHECK(inv.invite(ia.inviteAsk->id, 5, true, false, false, 60, 600) == sc::invite::Answer::Accepted);
+        ia.invitationAccepted(ia.inviteAsk->id,5);
+        CHECK(ia.at(0).sent && ia.at(0).sentAt==5);
         ia.inviteAsk.reset();
         ia.syncInvite(inv, true, 600);
         CHECK(ia.threadAction() == App::ThreadAction::Cancel && ia.inviteStatus(0) == sc::invite::Status::Sent);

@@ -7,8 +7,9 @@
 using namespace sc::companion;
 #define CHECK(x) do { if (!(x)) { std::fprintf(stderr, "failure line %d\n", __LINE__); std::exit(1); } } while(false)
 static bool loading, protectedPed;
-static bool driving, aboard, full, locked, race;
+static bool driving, aboard, full, locked, race, openingDoor;
 static unsigned entries, exits, seatReads;
+static bool switched;
 static float speed;
 static float pedX=5.f;
 static bool visible,occupied,navReady;
@@ -48,8 +49,8 @@ static vise_status_t VISE_CALL simulate(void*, uint64_t hash, vise_native_ctx_v1
     case vn::ANIMSCENE::_IS_CUTSCENE_PLAYING:
     case IsDead: case IsMale: case IsPlayer: out[0] = 0; break;
     case vn::PED::IS_PED_IN_ANY_VEHICLE: out[0]=args[0]==7 ? driving : aboard; break;
-    case vn::PED::GET_VEHICLE_PED_IS_USING: out[0]=30; out[1]=31; ctx->return_count=2; break;
-    case vn::PED::IS_PED_GETTING_INTO_A_VEHICLE: out[0]=0; break;
+    case vn::PED::GET_VEHICLE_PED_IS_USING: out[0]=(switched && args[0]==7)?32:30; out[1]=31; ctx->return_count=2; break;
+    case vn::PED::IS_PED_GETTING_INTO_A_VEHICLE: out[0]=openingDoor; break;
     case vn::VEHICLE::GET_VEHICLE_CLASS: out[0]=1; break;
     case vn::VEHICLE::GET_VEHICLE_DOOR_LOCK_STATUS: out[0]=locked?2:1; break;
     case vn::VEHICLE::IS_VEHICLE_DRIVEABLE: out[0]=1; break;
@@ -68,7 +69,7 @@ static vise_status_t VISE_CALL simulate(void*, uint64_t hash, vise_native_ctx_v1
         CHECK(uint32_t(args[4])==UINT32_MAX && args[5]==1 && args[7]==1);
         ++entries; break;
     case vn::TASK::TASK_LEAVE_ANY_VEHICLE:
-        CHECK(!driving && aboard && speed==0 && ctx->arg_count==4 && args[0]==1 && args[1]==2);
+        CHECK((!driving || switched) && aboard && speed==0 && ctx->arg_count==4 && args[0]==1 && args[1]==2);
         ++exits; break;
     case PlayerPed: out[0] = 7; out[1] = 8; ctx->return_count = 2; break;
     case Exists: case IsPed: case IsHuman:
@@ -281,5 +282,59 @@ int main() {
     driving=false;
     CHECK(cancel.update(inv,driver,passenger,67250)==Passenger::Result::Walk);
     CHECK(exits==1 && !cancel.riding());
+    for(unsigned scenario=0;scenario<5;++scenario) {
+        Bridge ending(port);
+        const auto startTime=70000+scenario*4000;
+        ending.enable(true,startTime);
+        driving=false;
+        CHECK(ending.request(start,startTime)==Answer::Accepted);
+        ending.step(app,port.now=startTime);
+        ending.step(app,port.now=startTime+250);
+        driving=true;
+        const auto before=entries;
+        ending.step(app,port.now=startTime+500);
+        CHECK(entries==before+1);
+        const auto held=holds;
+        protectedPed=scenario==1;
+        openingDoor=scenario==2;
+        changed=scenario==3;
+        loading=scenario==4;
+        CHECK(ending.request({IntentKind::End,"anna"},startTime+750)==Answer::Accepted);
+        ending.step(app,port.now=startTime+750);
+        if(loading) {
+            CHECK(holds==held);
+            loading=false;
+            ending.step(app,port.now=startTime+1000);
+        }
+        CHECK(ending.state().phase()==Phase::Idle);
+        CHECK(holds==held+unsigned(scenario==0 || scenario==4));
+        CHECK(exits==1 && entries==before+1);
+        protectedPed=openingDoor=changed=false;
+    }
+    driving=false;
+    Bridge resume(port);
+    resume.enable(true,92000);
+    CHECK(resume.request(start,92000)==Answer::Accepted);
+    resume.step(app,port.now=92000);
+    resume.step(app,port.now=92250);
+    const auto walking=follows;
+    driving=full=true;
+    resume.step(app,port.now=92500);
+    driving=full=false;
+    resume.step(app,port.now=92750);
+    CHECK(follows==walking+1);
+    driving=true;
+    resume.step(app,port.now=93000);
+    aboard=true;
+    resume.step(app,port.now=93250);
+    switched=true;
+    speed=12.f;
+    resume.step(app,port.now=93500);
+    CHECK(exits==1);
+    speed=0;
+    resume.step(app,port.now=93750);
+    resume.step(app,port.now=94000);
+    CHECK(exits==2);
+    CHECK(resume.shutdown(94250));
     std::puts("FootPort OK");
 }

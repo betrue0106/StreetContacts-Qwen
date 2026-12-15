@@ -98,7 +98,10 @@ public:
     Answer cancel(const std::string& id, Ms now) {
         if (!cur_ || cur_->id != id || !active(cur_->status)) return Answer::NoOp;
         lines_.push_back({id, true, "invite.cancel"});
-        if (cur_->status != Status::Sent && cur_->status != Status::Scheduled)
+        const auto unsent=std::erase_if(intents_,[&](const companion::Intent& i) {
+            return i.kind==companion::IntentKind::Start && i.contactId==id;
+        });
+        if (!unsent && cur_->status != Status::Sent && cur_->status != Status::Scheduled)
             intents_.push_back({companion::IntentKind::End, id});
         finish(Status::Cancelled, now);
         return Answer::Accepted;
