@@ -149,6 +149,10 @@ int main(){
     }
     Request req{77,b.at(0).id,44,*key};
     const Placement point{1,-2,3,90};
+    VerificationWindow verify;
+    CHECK(verify.open(0) && verify.open(1999) && !verify.open(2000));
+    verify={};
+    CHECK(verify.open(12345) && !verify.open(12344));
     const SpawnContext context{{11,12},point};
     CHECK(context.samePlayer({11,12}) && !context.samePlayer({11,13}));
     CHECK(!context.samePlayer({}) && !SpawnContext{}.samePlayer({}));

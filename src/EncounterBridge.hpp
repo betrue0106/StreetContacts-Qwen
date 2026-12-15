@@ -12,6 +12,7 @@ struct Binding {
     Word model;
     Appearance appearance{};
     Mode mode=Mode::JoinMe;
+    bool created=false;
 };
 
 // Port methods run synchronously on the script fiber. acquire must leave no ownership
@@ -40,7 +41,7 @@ class Bridge {
         if (bound_)
             why = Reason::Fault;
         else if (c && !c->persisted && c->model && (c->ref.a || c->ref.b)) {
-            const Binding candidate{cmd.encounter, c->ref, c->model, c->meet.appearance,cmd.mode};
+            const Binding candidate{cmd.encounter, c->ref, c->model, c->meet.appearance,cmd.mode,c->recreated};
             why = port_.acquire(candidate);
             if (why == Reason::None) bound_ = candidate;
         }
@@ -106,6 +107,10 @@ public:
         }
         if constexpr (requires(Port& p, const Binding& b) { p.renew(b); }) {
             const auto phase = control_.phase();
+            if constexpr (requires(Port& p) { p.pauseRecovery(); }) {
+                if (!ready || !player || !bound_ || (phase!=Phase::Approach && phase!=Phase::Follow))
+                    port_.pauseRecovery();
+            }
             if (ready && player && bound_ && (phase == Phase::Approach || phase == Phase::Wait || phase == Phase::Follow)
                 && !port_.renew(*bound_)) control_.fault(now);
         }

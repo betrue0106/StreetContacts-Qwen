@@ -407,6 +407,8 @@ void VISE_CALL fiber(void*) {
     const bool useClock = experimental && sc::clockAvailable(g_host);
     const bool captureEnabled = experimental && g_settings.outfitCapture && capture.enable(g_host);
     const bool spawnEnabled = captureEnabled && g_settings.respawn && spawn.enable(g_host);
+    port.catchUp=spawnEnabled && g_settings.catchUp && cp::catchUpSupported(g_host);
+    if (g_settings.catchUp) logf(VISE_LOG_INFO,"[Suivi] rattrapage=%d",int(port.catchUp));
     sc::recreate::Service recreate(spawnEnabled ? &spawn : nullptr);
     if (experimental) logf(VISE_LOG_INFO, "[Identite] capture=%d recreation=%d horloge=%d",
         int(captureEnabled), int(recreate.available()), int(useClock));
@@ -756,6 +758,8 @@ void VISE_CALL fiber(void*) {
                         recreate.close(app);
                         continue;
                     }
+                    if (intent.kind==cp::IntentKind::Start && intent.mode==cp::Mode::HomeMeet)
+                        port.destination=sc::home::load(homePath);
                     if (intent.kind==cp::IntentKind::Start && intent.mode==cp::Mode::HomeMeet && !port.atHome()) {
                         invites.startAnswered(intent.contactId,cp::Answer::NotReady,now);
                         ui.toast(sc::tr("home.required").c_str());

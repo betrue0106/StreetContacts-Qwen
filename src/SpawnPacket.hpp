@@ -19,6 +19,15 @@ struct SpawnContext {
             std::hypot(x-point.x,y-point.y)<=2.f && std::abs(z-point.z)<=1.5f;
     }
 };
+// Only the post-creation checks use this shorter deadline. The global
+// 15-second deadline still bounds model loading and the async task.
+struct VerificationWindow {
+    std::optional<Word> first;
+    bool open(Word now) {
+        if(!first) first=now;
+        return now>=*first && now-*first<2000;
+    }
+};
 using Packet = std::array<Word,14>;
 inline std::optional<Packet> packet(const Request& req, Placement p, std::uint32_t programToken) {
     if (!programToken || !req.token || !req.model || !req.key.valid() ||

@@ -3,6 +3,7 @@
 #include <tuple>
 #include <unordered_map>
 #include "PedTask.hpp"
+#include "SafePoint.hpp"
 #include <vise_natives.hpp>
 
 namespace sc::recreate {
@@ -14,6 +15,7 @@ class SpawnVise final : public Provider {
     Word active_{};
     Request req_{};
     SpawnContext context_{};
+    VerificationWindow verification_{};
     // Keep only session references. Never select, delete or move a bystander.
     std::unordered_map<std::string,Ref> previous_;
     bool enabled_=false, dispatched_=false, uncertain_=false;
@@ -24,18 +26,10 @@ class SpawnVise final : public Provider {
            askBool(inv_,sn::ENTITY::IS_ENTITY_IN_AIR,player)!=0) return {};
         const auto pos=inv_.try_call<vise::Vec3>(nid::Coords,player,false);
         if(!pos || !finite3(*pos)) return {};
-        for(auto offset : {vise::Vec3{0,-5,0},vise::Vec3{0,5,0},vise::Vec3{-5,0,0},vise::Vec3{5,0,0}}) {
-            vise::Vec3 nearPoint{pos->x+offset.x,pos->y+offset.y,pos->z};
-            alignas(16) float out[16]{NAN,NAN,NAN,NAN,NAN};
-            if(!inv_.try_call<bool>(sn::PATH::GET_SAFE_COORD_FOR_PED,nearPoint,true,out+0,0).value_or(false)) continue;
-            const vise::Vec3 v{out[0],out[1],out[2]};
-            if(!finite3(v) || std::abs(v.z-pos->z)>1.5f ||
-               std::hypot(v.x-nearPoint.x,v.y-nearPoint.y)>1.5f ||
-               inv_.try_call<bool>(sn::CAMERA::IS_SPHERE_VISIBLE,v,1.8f).value_or(true) ||
-               inv_.try_call<bool>(sn::MISC::IS_POSITION_OCCUPIED,v,1.2f,false,true,true,false,false,player,false).value_or(true)) continue;
-            return Placement{v.x,v.y,v.z,0};
-        }
-        return {};
+        const auto v=placement::find(inv_,player,*pos,5.f);
+        if(!v) return {};
+        const float heading=std::atan2(v->x-pos->x,pos->y-v->y)*57.2957795f;
+        return Placement{v->x,v->y,v->z,heading<0 ? heading+360.f : heading};
     }
     Cleanup release(Word task, Word token, bool first) {
         if (!active_ || task!=active_ || token!=active_) return Cleanup::Failed;
@@ -63,6 +57,13 @@ public:
     std::optional<Word> submit(const Request& request) override {
         if(!enabled_ || active_ || uncertain_ || !request.token || !request.key.valid() ||
            !inv_.try_call<bool>(sn::STREAMING::IS_MODEL_A_PED,request.model).value_or(false)) return {};
+        // Never evict a live or unreadable reference to make room.
+        if(previous_.size()>=App::kMax) {
+            std::erase_if(previous_,[&](const auto& entry) {
+                return askBool(inv_,nid::Exists,handleOf(entry.second))==0;
+            });
+            if(previous_.size()>=App::kMax) return {};
+        }
         const auto old=previous_.find(request.id);
         if(old!=previous_.end()) {
             if(askBool(inv_,nid::Exists,handleOf(old->second))!=0) return {};
@@ -71,6 +72,7 @@ public:
         const auto player=me(inv_);
         if(!player.valid()) return {};
         context_={{player.lo,player.hi},{}};
+        verification_={};
         req_=request;
         if(!inv_.invoke_void(sn::STREAMING::REQUEST_MODEL,request.model,false)) return {};
         active_=request.token;
@@ -99,6 +101,7 @@ public:
         }
         r.stage=task_.inspect(r.created);
         if (r.stage!=Stage::Completed || r.created==Ref{}) return r;
+        if (!verification_.open(GetTickCount64())) { r.stage=Stage::Failed; return r; }
         Seen seen{};
         if (!classify(inv_,r.created,seen)) { r.stage=Stage::Pending; return r; }
         if (!seen.female || seen.model!=req_.model) { r.stage=Stage::Failed; return r; }
@@ -109,7 +112,7 @@ public:
         c.model=seen.model;
         c.persisted=false;
         r.key=capture_.sample(inv_,c);
-        if (!r.key.valid()) { r.stage=Stage::Pending; return r; }
+        if (!r.key.valid() || r.key!=req_.key) { r.stage=Stage::Pending; return r; }
         r.inspected=c.ref;
         r.model=c.model;
         return r;

@@ -8,6 +8,8 @@ using namespace sc::companion;
 #define CHECK(x) do { if (!(x)) { std::fprintf(stderr, "failure line %d\n", __LINE__); std::exit(1); } } while(false)
 static bool loading, protectedPed;
 static float pedX=5.f;
+static bool visible,occupied,navReady;
+static unsigned relocations,fastOrders;
 static int clockHour=23, clockMinute=59;
 static bool rollover;
 static unsigned follows, holds;
@@ -54,6 +56,30 @@ static vise_status_t VISE_CALL simulate(void*, uint64_t hash, vise_native_ctx_v1
         CHECK(!missing && ctx->arg_count==2);
         out[0]=changed ? 888 : 777; break;
     case vn::ENTITY::IS_ENTITY_A_MISSION_ENTITY: out[0] = protectedPed; break;
+    case vn::ENTITY::IS_ENTITY_ON_SCREEN: out[0]=visible; break;
+    case vn::ENTITY::IS_ENTITY_IN_WATER:
+    case vn::ENTITY::IS_ENTITY_IN_AIR:
+    case vn::PED::IS_PED_RAGDOLL:
+    case vn::CAMERA::IS_SPHERE_VISIBLE: out[0]=0; break;
+    case vn::PED::IS_PED_ON_FOOT:
+    case vn::ENTITY::HAS_COLLISION_LOADED_AROUND_ENTITY: out[0]=1; break;
+    case vn::PATH::GET_SAFE_COORD_FOR_PED: {
+        CHECK(ctx->arg_count==5);
+        auto* point=reinterpret_cast<float*>(args[3]);
+        point[0]=std::bit_cast<float>(uint32_t(args[0]));
+        point[1]=std::bit_cast<float>(uint32_t(args[0]>>32));
+        point[2]=0;
+        out[0]=1;
+        break;
+    }
+    case vn::PATH::IS_NAVMESH_LOADED_IN_AREA: out[0]=navReady; break;
+    case vn::MISC::IS_POSITION_OCCUPIED: out[0]=occupied; break;
+    case vn::ENTITY::SET_ENTITY_COORDS:
+        CHECK(ctx->arg_count==9 && args[0]==1 && args[1]==2);
+        CHECK(!loading && !protectedPed && !visible && !occupied && navReady);
+        CHECK(std::bit_cast<float>(uint32_t(args[2]>>32))==-9.f);
+        ++relocations;
+        break;
     case Coords:
         out[0] = std::bit_cast<uint32_t>(args[0] == 7 ? 0.f : pedX);
         out[1] = 0;
@@ -62,6 +88,9 @@ static vise_status_t VISE_CALL simulate(void*, uint64_t hash, vise_native_ctx_v1
     case vn::TASK::TASK_FOLLOW_TO_OFFSET_OF_ENTITY:
         CHECK(!loading && !protectedPed && ctx->arg_count == 14);
         CHECK(args[0]==1 && args[1]==2 && args[2]==7 && args[3]==8 && args[7]==4500);
+        if(std::bit_cast<float>(uint32_t(args[6]))==3.5f) ++fastOrders;
+        if (pedX==5.f && holds==1)
+            CHECK(std::bit_cast<float>(uint32_t(args[4]>>32))==-0.5f);
         ++follows;
         break;
     case vn::TASK::TASK_STAND_STILL:
@@ -146,5 +175,50 @@ int main() {
     bridge.step(app,port.now=8900);
     CHECK(bridge.state().phase()==Phase::Wait && holds==2);
     CHECK(bridge.shutdown(9300));
+    port.catchUp=true;
+    for(unsigned scenario=0;scenario<7;++scenario) {
+        port.reset();
+        pedX=5.f;
+        const Binding b{99,{1,2},99,sample,Mode::JoinMe,scenario!=0};
+        CHECK(port.acquire(b)==Reason::None);
+        visible=scenario==1;
+        occupied=scenario==2;
+        navReady=scenario!=3;
+        Command move{};
+        move.kind=scenario==4 ? CommandKind::Hold : CommandKind::Follow;
+        port.now=10000;
+        CHECK(port.execute(b,move));
+        pedX=25.f;
+        changed=scenario==5;
+        for(unsigned t=10000;t<=23000;t+=250) {
+            port.now=t;
+            CHECK(port.observe(b).playerOk);
+            CHECK(port.renew(b));
+            if(t<16000) CHECK(!relocations);
+        }
+        changed=false;
+        CHECK(relocations==(scenario==6 ? 1u : 0u));
+    }
+    CHECK(fastOrders>0);
+    // Real bridge path: an interrupted interval does not count towards recovery.
+    Bridge recovery(port);
+    recovery.enable(true,24000);
+    app.edit(0).recreated=true;
+    pedX=5.f;
+    CHECK(recovery.request(start,24001)==Answer::Accepted);
+    recovery.step(app,port.now=24001);
+    recovery.step(app,port.now=24250);
+    pedX=27.f;
+    for(unsigned t=24500;t<=35000;t+=250) {
+        loading=t==28500;
+        recovery.step(app,port.now=t);
+        if(t<34750) CHECK(relocations==1);
+    }
+    CHECK(relocations==2);
+    CHECK(recovery.shutdown(35500));
+    Delay delay{};
+    for(unsigned t=0;t<=10000;t+=250) CHECK(!delay.due(t,40.f-float(t)/1000));
+    CHECK(!delay.due(20000,30.f));
+    CHECK(!delay.due(20100,17.f));
     std::puts("FootPort OK");
 }

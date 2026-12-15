@@ -1,6 +1,7 @@
 #pragma once
 #include "EncounterBridge.hpp"
 #include "Home.hpp"
+#include "SafePoint.hpp"
 #include "PhotoVise.hpp"
 #include "AppearanceVise.hpp"
 #include <vise_natives.hpp>
@@ -25,9 +26,64 @@ inline bool supported(const vise::Host& host) {
            SC_CHECK_NATIVE(ANIMSCENE::_IS_CUTSCENE_PLAYING) && SC_CHECK_NATIVE(STREAMING::IS_PLAYER_SWITCH_IN_PROGRESS);
 #undef SC_CHECK_NATIVE
 }
+inline bool catchUpSupported(const vise::Host& host) {
+    auto match=[&](const char* name,Word expected) {
+        Word actual{};
+        return host.resolve_native_name(name,&actual)==VISE_OK && actual==expected;
+    };
+#define SC_CATCH(n) match(#n,vn::n)
+    return SC_CATCH(ENTITY::SET_ENTITY_COORDS) && SC_CATCH(ENTITY::IS_ENTITY_ON_SCREEN) &&
+        SC_CATCH(ENTITY::HAS_COLLISION_LOADED_AROUND_ENTITY) && SC_CATCH(ENTITY::IS_ENTITY_IN_WATER) &&
+        SC_CATCH(ENTITY::IS_ENTITY_IN_AIR) && SC_CATCH(PED::IS_PED_RAGDOLL) && SC_CATCH(PED::IS_PED_ON_FOOT) &&
+        SC_CATCH(PATH::IS_NAVMESH_LOADED_IN_AREA) && SC_CATCH(PATH::GET_SAFE_COORD_FOR_PED) &&
+        SC_CATCH(CAMERA::IS_SPHERE_VISIBLE) && SC_CATCH(MISC::IS_POSITION_OCCUPIED);
+#undef SC_CATCH
+}
+struct Delay {
+    Ms since{}, last{}, cooldown{};
+    float baseline{};
+    bool tracking=false;
+    bool due(Ms now,float gap) {
+        if (!(gap>=18.f && gap<=75.f) || now<cooldown) { tracking=false; return false; }
+        if (!tracking || now<last || now-last>1000 || gap<=baseline-1.f) {
+            tracking=true;
+            since=now;
+            baseline=gap;
+        }
+        last=now;
+        if(now-since<6000) return false;
+        tracking=false;
+        return true;
+    }
+};
 class FootPort {
     const Inv& inv_;
     bool approachingHome_ = false;
+    Delay delay_;
+    float gap_=0;
+    bool fast_=false;
+    bool grounded(vise::NativeHandle h) const {
+        return askBool(inv_,vn::PED::IS_PED_ON_FOOT,h)==1 &&
+            askBool(inv_,vn::ENTITY::IS_ENTITY_IN_AIR,h)==0 &&
+            askBool(inv_,vn::ENTITY::IS_ENTITY_IN_WATER,h)==0 &&
+            askBool(inv_,vn::PED::IS_PED_RAGDOLL,h)==0 &&
+            askBool(inv_,vn::ENTITY::HAS_COLLISION_LOADED_AROUND_ENTITY,h)==1;
+    }
+    bool recover(const Binding& b) {
+        const auto ped=handleOf(b.ref);
+        if (!worldReady() || !grounded(player_) || !grounded(ped) ||
+            askBool(inv_,vn::ENTITY::IS_ENTITY_ON_SCREEN,ped)!=0 ||
+            inv_.try_call<bool>(vn::CAMERA::IS_SPHERE_VISIBLE,last_,1.8f).value_or(true) ||
+            !b.appearance.matches(readAppearance(inv_,b.ref,b.appearance))) return false;
+        const auto point=placement::find(inv_,player_,current_,9.f,&ped);
+        if (!point) return false;
+        // An ambiguous return must never trigger a second immediate relocation.
+        delay_.cooldown=now+30000;
+        if (!inv_.invoke_void(vn::ENTITY::SET_ENTITY_COORDS,ped,*point,false,false,false,false,0.f)) return false;
+        gap_=delta(*point,current_);
+        last_=*point;
+        return true;
+    }
     vise::NativeHandle player_{};
     vise::Vec3 last_{}, target_{}, current_{};
     std::uint64_t id_ = 0;
@@ -44,16 +100,18 @@ class FootPort {
         if (!valid_ || b.encounter != id_) return false;
         constexpr int duration = 4500;
         const auto ped = handleOf(b.ref);
+        fast_=!approachingHome_ && gap_>=12.f;
         const bool ok = kind == CommandKind::Hold
             ? inv_.invoke_void(vn::TASK::TASK_STAND_STILL, ped, duration)
             : inv_.invoke_void(vn::TASK::TASK_FOLLOW_TO_OFFSET_OF_ENTITY, ped, player_,
-                               vise::Vec3{0.f, approachingHome_ ? -0.5f : -1.5f, 0.f}, 2.f, duration, 0.75f, true, false, false, false, false);
+                               vise::Vec3{0.f, approachingHome_ ? -0.5f : -1.5f, 0.f}, fast_ ? 3.5f : 2.f, duration, 0.75f, true, false, false, false, false);
         task_.reset();
         if (ok) { issued_ = now; target_ = current_; task_ = kind; }
         return ok;
     }
 public:
     explicit FootPort(const Inv& inv) : inv_(inv) {}
+    bool catchUp=false;
     Ms now = 0;
     std::optional<home::Point> destination;
     bool atHome() const {
@@ -105,7 +163,8 @@ public:
         player_ = p;
         current_ = *q;
         last_ = *a;
-        valid_ = std::isfinite(o.distance) && o.distance <= 45.f;
+        gap_=o.distance;
+        valid_ = std::isfinite(o.distance) && o.distance <= (catchUp && b.created ? 75.f : 45.f);
         return o;
     }
     Reason acquire(const Binding& b) {
@@ -127,9 +186,16 @@ public:
         return ok;
     }
     bool renew(const Binding& b) {
-        if (!valid_ || !task_ || now < issued_ || now - issued_ < 3600) return true;
+        if (!valid_ || !task_ || now < issued_) { delay_.tracking=false; return true; }
+        if (*task_==CommandKind::Hold || !catchUp || !b.created || b.mode!=Mode::JoinMe ||
+            b.appearance.empty() || b.encounter!=id_) delay_.tracking=false;
+        else if (delay_.due(now,gap_) && recover(b)) return issue(b,*task_);
+        const bool changeSpeed=*task_!=CommandKind::Hold && !approachingHome_ &&
+            (fast_ ? gap_<8.f : gap_>=12.f);
+        if (now-issued_ < (changeSpeed ? 1500u : 3600u)) return true;
         return issue(b, *task_);
     }
-    void reset() { approachingHome_=false; id_ = 0; previous_ = valid_ = false; task_.reset(); }
+    void pauseRecovery() { delay_.tracking=false; }
+    void reset() { delay_={}; fast_=false; approachingHome_=false; id_ = 0; previous_ = valid_ = false; task_.reset(); }
 };
 }  // namespace sc::companion

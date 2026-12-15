@@ -2,6 +2,7 @@
 #include "TaskReceipt.hpp"
 #include "OutfitCapture.hpp"
 #include <intrin.h>
+#include <memory>
 namespace sc::recreate {
 // 1.0.2.1 only. ABI references: VISE core_dll.cpp, profiles/1.0.2.1.json,
 // ViceNET 06eac589 (LICENSE-ViceNET.txt). No hooks or image writes.
@@ -65,17 +66,20 @@ public:
         std::uint32_t count{};
         if(!read(prog,0x144,count) || count>64 || !read(prog,0x148,table)) return 0;
         struct Range { Word module,reserved; std::uint32_t first,end; };
+        struct Record { Word prefix[2],hash,rest[14]; };
+        static_assert(sizeof(Record)==136);
+        using Batch=std::array<Record,64>;
+        std::unique_ptr<Batch> storage(new(std::nothrow) Batch);
+        if(!storage) return 0;
+        auto& batch=*storage;
         unsigned budget=8192;
         for(unsigned i=0;i<count;++i) {
             Range r{};
             Word records{};
             if(!read(table,i*sizeof r,r) || r.end<=r.first || r.end-r.first>200000 ||
                !read(r.module,48,records)) continue;
-            struct Record { Word prefix[2],hash,rest[14]; };
-            static_assert(sizeof(Record)==136);
             for(unsigned j=0;j<r.end-r.first;) {
                 if(!budget--) return 0;
-                std::array<Record,64> batch{};
                 unsigned n=r.end-r.first-j;
                 if(n>=64) {
                     if(!read(records,j*sizeof(Record),batch)) break;
